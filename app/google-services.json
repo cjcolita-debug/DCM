@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "459507355399",
+    "project_id": "dental-clinic-27542",
+    "storage_bucket": "dental-clinic-27542.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:459507355399:android:2a48e673d853f55091bfa2",
+        "android_client_info": {
+          "package_name": "com.example.avenidodentalclinic"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCiwCODomsdhhQMRqp0_rcG_8ji0vlzoiU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
