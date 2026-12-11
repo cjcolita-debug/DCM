@@ -1,0 +1,154 @@
+rules_version = '2';
+
+// Avenido Dental Clinic Management System — Firestore Security Rules
+// NOTE: Review carefully before deploying via `firebase deploy --only firestore:rules`.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isActiveClinicUser() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().data.isActive == true;
+    }
+
+    function hasRole(role) {
+      return isActiveClinicUser() && userDoc().data.role == role;
+    }
+
+    function hasAnyRole(roles) {
+      return isActiveClinicUser() && userDoc().data.role in roles;
+    }
+
+    function isActiveAdmin() {
+      return hasRole('ADMIN');
+    }
+
+    function isNonAdminStaffRole(role) {
+      return role in ['STAFF', 'DENTIST', 'RECEPTIONIST'];
+    }
+
+    // Users & Roles
+    match /users/{userId} {
+      // Users can read their own profile; Admins can list/read all staff accounts
+      allow read: if isSignedIn() && (request.auth.uid == userId || isActiveAdmin());
+
+      // Public self-registration is strictly blocked from assigning ADMIN.
+      // Admins may also create non-admin staff accounts.
+      allow create: if isSignedIn()
+        && isNonAdminStaffRole(request.resource.data.role)
+        && request.resource.data.isActive == true
+        && (request.auth.uid == userId || isActiveAdmin());
+
+      // Only active Admins can update staff accounts, cannot modify their own doc here,
+      // and cannot escalate roles to ADMIN from client code.
+      allow update: if isActiveAdmin()
+        && request.auth.uid != userId
+        && isNonAdminStaffRole(request.resource.data.role);
+
+      // Preserve user audit references; deactivate via isActive=false instead of deleting
+      allow delete: if false;
+    }
+
+    // Clinic Profile
+    match /clinic/{docId} {
+      // Public read allowed for 'profile' so the login screen can display clinic branding
+      allow read: if docId == 'profile' || isActiveClinicUser();
+      allow write: if isActiveAdmin();
+    }
+
+    // Patients
+    match /patients/{patientId} {
+      allow read, create, update: if isActiveClinicUser();
+      // Only Admins can delete patients, and never when an outstanding balance exists
+      allow delete: if isActiveAdmin()
+        && (!('outstandingBalance' in resource.data) || resource.data.outstandingBalance <= 0);
+    }
+
+    // Dental Charts
+    match /dentalCharts/{patientId} {
+      allow read: if isActiveClinicUser();
+      allow create, update: if hasAnyRole(['ADMIN', 'DENTIST', 'STAFF']);
+      allow delete: if isActiveAdmin();
+    }
+
+    // Clinic Treatments Catalog
+    match /treatments/{treatmentId} {
+      allow read: if isActiveClinicUser();
+      allow create, update: if hasAnyRole(['ADMIN', 'DENTIST'])
+        && request.resource.data.standardPrice >= 0;
+      allow delete: if isActiveAdmin();
+    }
+
+    // Patient Treatment Records
+    match /treatmentRecords/{recordId} {
+      allow read: if isActiveClinicUser();
+      allow create, update: if hasAnyRole(['ADMIN', 'DENTIST', 'STAFF'])
+        && request.resource.data.cost >= 0
+        && request.resource.data.amountPaid >= 0
+        && request.resource.data.balance >= 0;
+      // Preserve financial history: paid or partially paid treatment records cannot be deleted
+      allow delete: if hasAnyRole(['ADMIN', 'DENTIST'])
+        && (!('amountPaid' in resource.data) || resource.data.amountPaid <= 0);
+    }
+
+    // Invoices / Billing
+    match /invoices/{invoiceId} {
+      allow read: if isActiveClinicUser();
+      allow create, update: if isActiveClinicUser()
+        && request.resource.data.total >= 0
+        && request.resource.data.amountPaid >= 0
+        && request.resource.data.balance >= 0;
+      // Preserve financial history: invoices with recorded payments cannot be deleted
+      allow delete: if hasAnyRole(['ADMIN', 'DENTIST'])
+        && (!('amountPaid' in resource.data) || resource.data.amountPaid <= 0);
+    }
+
+    // Payments Ledger (Immutable append-only financial history)
+    match /payments/{paymentId} {
+      allow read: if isActiveClinicUser();
+      allow create: if isActiveClinicUser()
+        && request.resource.data.paymentAmount > 0;
+      allow update, delete: if false;
+    }
+
+    // Patient Files Metadata
+    match /patientFiles/{fileId} {
+      allow read, create: if isActiveClinicUser();
+      allow update: if hasAnyRole(['ADMIN', 'DENTIST', 'STAFF']);
+      allow delete: if hasAnyRole(['ADMIN', 'DENTIST', 'STAFF']);
+    }
+
+    // Notifications
+    match /notifications/{notificationId} {
+      allow read, create, update, delete: if isActiveClinicUser();
+    }
+
+    // Activity Logs (Immutable audit log; readable only by Admins)
+    match /activity_logs/{logId} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveClinicUser()
+        && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Appointments (Future-safe rule if appointments collection is added)
+    match /appointments/{appointmentId} {
+      allow read, create, update: if isActiveClinicUser();
+      allow delete: if hasAnyRole(['ADMIN', 'DENTIST', 'RECEPTIONIST']);
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

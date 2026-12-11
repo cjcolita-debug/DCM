@@ -1,0 +1,45 @@
+rules_version = '2';
+
+// Avenido Dental Clinic Management System — Firebase Storage Security Rules
+// NOTE: Review carefully before deploying via `firebase deploy --only storage`.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userProfile() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveClinicUser() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && userProfile().isActive == true;
+    }
+
+    function canManageFiles() {
+      return isActiveClinicUser()
+        && userProfile().role in ['ADMIN', 'DENTIST', 'STAFF'];
+    }
+
+    // Patient clinical images, X-rays, and documents
+    match /patient_files/{patientId}/{fileName} {
+      allow read: if isActiveClinicUser();
+      allow create, update: if isActiveClinicUser()
+        && request.resource.size < 10 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf'
+        );
+      allow delete: if canManageFiles();
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
