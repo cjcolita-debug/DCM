@@ -19,8 +19,8 @@ class TreatmentRecordRepositoryImpl @Inject constructor(
         val listener = collection.addSnapshotListener { snapshot, error ->
             if (error != null) return@addSnapshotListener
             val records = snapshot?.documents?.mapNotNull { doc ->
-                doc.toObject(TreatmentRecord::class.java)?.copy(id = doc.id)
-            } ?: emptyList()
+                runCatching { doc.toObject(TreatmentRecord::class.java)?.copy(id = doc.id) }.getOrNull()
+            }?.sortedByDescending { it.date } ?: emptyList()
             trySend(records)
         }
         awaitClose { listener.remove() }
@@ -31,8 +31,8 @@ class TreatmentRecordRepositoryImpl @Inject constructor(
             .addSnapshotListener { snapshot, error ->
                 if (error != null) return@addSnapshotListener
                 val records = snapshot?.documents?.mapNotNull { doc ->
-                    doc.toObject(TreatmentRecord::class.java)?.copy(id = doc.id)
-                } ?: emptyList()
+                    runCatching { doc.toObject(TreatmentRecord::class.java)?.copy(id = doc.id) }.getOrNull()
+                }?.sortedByDescending { it.date } ?: emptyList()
                 trySend(records)
             }
         awaitClose { listener.remove() }
@@ -43,6 +43,14 @@ class TreatmentRecordRepositoryImpl @Inject constructor(
         val newRecord = record.copy(id = docRef.id)
         docRef.set(newRecord).await()
         Result.success(docRef.id)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun updateTreatmentRecord(record: TreatmentRecord): Result<Unit> = try {
+        if (record.id.isBlank()) throw IllegalArgumentException("Treatment record ID is required.")
+        collection.document(record.id).set(record).await()
+        Result.success(Unit)
     } catch (e: Exception) {
         Result.failure(e)
     }

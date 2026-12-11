@@ -2,12 +2,14 @@ package com.example.avenidodentalclinic.ui.staff
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -16,25 +18,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.avenidodentalclinic.domain.model.ActivityLog
 import com.example.avenidodentalclinic.domain.model.User
+import com.example.avenidodentalclinic.domain.model.UserRole
 import com.example.avenidodentalclinic.util.Resource
+import com.example.avenidodentalclinic.util.ValidationUtils
 import java.text.SimpleDateFormat
 import java.util.*
-
-private val SkyBlue = Color(0xFF2196F3)
-private val LightSkyBlue = Color(0xFFE3F2FD)
-private val TextBlack = Color(0xFF1A1C1E)
-private val TextGray = Color(0xFF757575)
-private val BackgroundLightGray = Color(0xFFF8F9FE)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,19 +42,22 @@ fun StaffManagementScreen(
     val staffAccounts by viewModel.staffAccounts.collectAsState()
     val activityLogs by viewModel.activityLogs.collectAsState()
     val operationState by viewModel.operationState.collectAsState()
-    
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<User?>(null) }
-    
+    var togglingStaff by remember { mutableStateOf<User?>(null) }
+
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
 
     LaunchedEffect(operationState) {
         if (operationState is Resource.Success) {
             Toast.makeText(context, (operationState as Resource.Success).message ?: "Success", Toast.LENGTH_SHORT).show()
             showAddDialog = false
             editingStaff = null
+            togglingStaff = null
             viewModel.resetOperationState()
         } else if (operationState is Resource.Error) {
             Toast.makeText(context, (operationState as Resource.Error).message ?: "Error occurred", Toast.LENGTH_SHORT).show()
@@ -68,20 +68,19 @@ fun StaffManagementScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
+                title = {
                     Text(
-                        "Staff Management", 
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black,
-                        color = TextBlack
-                    ) 
+                        "Staff Management",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextBlack)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = BackgroundLightGray),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colorScheme.background),
                 actions = {
                     if (selectedTab == 0) {
                         IconButton(
@@ -89,97 +88,120 @@ fun StaffManagementScreen(
                             modifier = Modifier
                                 .padding(end = 12.dp)
                                 .size(40.dp)
-                                .background(SkyBlue, CircleShape)
+                                .background(colorScheme.primary, CircleShape)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Staff", tint = Color.White)
+                            Icon(Icons.Default.Add, contentDescription = "Add Staff", tint = colorScheme.onPrimary)
                         }
                     }
                 }
             )
         },
-        containerColor = BackgroundLightGray
+        containerColor = colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
         ) {
-            // Tabs: Accounts vs Activity Logs
-            TabRow(
+            SecondaryTabRow(
                 selectedTabIndex = selectedTab,
-                containerColor = Color.White,
-                contentColor = SkyBlue
+                containerColor = colorScheme.surface
             ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Staff Accounts", fontWeight = FontWeight.Bold) }
+                    text = { Text("Staff Accounts (${staffAccounts.size})", fontWeight = FontWeight.SemiBold) }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Activity Logs", fontWeight = FontWeight.Bold) }
+                    text = { Text("Activity Logs", fontWeight = FontWeight.SemiBold) }
                 )
             }
 
             if (selectedTab == 0) {
-                // Search Bar
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
-                        .height(56.dp)
-                        .shadow(elevation = 1.dp, shape = RoundedCornerShape(28.dp)),
-                    placeholder = { Text("Search staff by name or email...", color = TextGray) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = SkyBlue) },
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    placeholder = { Text("Search staff by name, role, or email...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colorScheme.primary) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
                     singleLine = true,
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(24.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White,
-                        focusedBorderColor = SkyBlue,
-                        unfocusedBorderColor = Color.Transparent
+                        focusedContainerColor = colorScheme.surface,
+                        unfocusedContainerColor = colorScheme.surface
                     )
                 )
 
-                val filteredStaff = staffAccounts.filter { 
-                    it.name.contains(searchQuery, ignoreCase = true) || it.email.contains(searchQuery, ignoreCase = true)
+                val filteredStaff = staffAccounts.filter {
+                    it.name.contains(searchQuery, ignoreCase = true) ||
+                        it.email.contains(searchQuery, ignoreCase = true) ||
+                        it.role.name.contains(searchQuery, ignoreCase = true) ||
+                        it.position.contains(searchQuery, ignoreCase = true)
                 }
 
                 if (filteredStaff.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No staff accounts found.", color = TextGray)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Default.Group,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                if (searchQuery.isBlank()) "No staff accounts yet." else "No matching staff accounts.",
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(filteredStaff) { staff ->
+                        items(filteredStaff, key = { it.id }) { staff ->
                             StaffAccountCard(
                                 staff = staff,
                                 onEdit = { editingStaff = staff },
-                                onToggleStatus = { viewModel.toggleStaffStatus(staff.id, staff.isActive) }
+                                onToggleStatus = { togglingStaff = staff }
                             )
                         }
                     }
                 }
             } else {
-                // Activity Logs List
                 if (activityLogs.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No activity logs recorded yet.", color = TextGray)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Default.History,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("No activity logs recorded yet.", color = colorScheme.onSurfaceVariant)
+                        }
                     }
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(activityLogs) { log ->
+                        items(activityLogs, key = { it.id }) { log ->
                             ActivityLogCard(log = log)
                         }
                     }
@@ -192,19 +214,55 @@ fun StaffManagementScreen(
         AddStaffDialog(
             isLoading = operationState is Resource.Loading,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, email, password, phone, position ->
-                viewModel.createStaffAccount(name, email, password, phone, position)
+            onConfirm = { name, email, password, phone, position, role ->
+                viewModel.createStaffAccount(name, email, password, phone, position, role)
             }
         )
     }
 
-    if (editingStaff != null) {
+    editingStaff?.let { staff ->
         EditStaffDialog(
-            staff = editingStaff!!,
+            staff = staff,
             isLoading = operationState is Resource.Loading,
             onDismiss = { editingStaff = null },
             onConfirm = { updatedStaff ->
                 viewModel.updateStaffAccount(updatedStaff)
+            }
+        )
+    }
+
+    togglingStaff?.let { staff ->
+        AlertDialog(
+            onDismissRequest = { togglingStaff = null },
+            title = {
+                Text(
+                    if (staff.isActive) "Deactivate Account?" else "Activate Account?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    if (staff.isActive) {
+                        "${staff.name} will no longer be able to sign in until reactivated."
+                    } else {
+                        "Restore clinic system access for ${staff.name}?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.toggleStaffStatus(staff) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (staff.isActive) colorScheme.error else colorScheme.primary
+                    )
+                ) {
+                    Text(if (staff.isActive) "Deactivate" else "Activate")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { togglingStaff = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -216,6 +274,7 @@ fun StaffAccountCard(
     onEdit: () -> Unit,
     onToggleStatus: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val createdDate = remember(staff.createdAt) {
         if (staff.createdAt > 0) {
             SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(staff.createdAt))
@@ -225,8 +284,8 @@ fun StaffAccountCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -236,49 +295,58 @@ fun StaffAccountCard(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(LightSkyBlue),
+                    .background(colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Badge, contentDescription = null, tint = SkyBlue)
+                Icon(Icons.Default.Badge, contentDescription = null, tint = colorScheme.primary)
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(staff.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextBlack)
+                    Text(
+                        staff.name.ifBlank { "Unnamed Staff" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface
+                    )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .background(
-                                if (staff.isActive) SkyBlue.copy(alpha = 0.15f) else Color.Gray.copy(alpha = 0.15f),
-                                RoundedCornerShape(8.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Surface(
+                        color = if (staff.isActive) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             if (staff.isActive) "Active" else "Inactive",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (staff.isActive) SkyBlue else Color.Gray
+                            color = if (staff.isActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
-                Text("${staff.position.ifBlank { "Staff" }} • ${staff.email}", style = MaterialTheme.typography.bodySmall, color = TextGray)
-                if (staff.phoneNumber.isNotBlank()) {
-                    Text("Phone: ${staff.phoneNumber}", style = MaterialTheme.typography.labelSmall, color = TextGray)
+                val roleLabel = staff.role.name.lowercase().replaceFirstChar { it.uppercase() }
+                val subtitle = buildString {
+                    append(staff.position.ifBlank { roleLabel })
+                    append(" • ")
+                    append(roleLabel)
                 }
-                Text("Created: $createdDate", style = MaterialTheme.typography.labelSmall, color = TextGray.copy(alpha = 0.7f))
+                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = colorScheme.primary)
+                Text(staff.email, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
+                if (staff.phoneNumber.isNotBlank()) {
+                    Text("Phone: ${staff.phoneNumber}", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                }
+                Text("Created: $createdDate", style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
             }
 
             IconButton(onClick = onEdit) {
-                Icon(Icons.Default.Edit, contentDescription = "Edit Staff", tint = SkyBlue)
+                Icon(Icons.Default.Edit, contentDescription = "Edit Staff", tint = colorScheme.primary)
             }
             IconButton(onClick = onToggleStatus) {
                 Icon(
                     imageVector = if (staff.isActive) Icons.Default.Block else Icons.Default.CheckCircle,
                     contentDescription = if (staff.isActive) "Deactivate" else "Activate",
-                    tint = if (staff.isActive) MaterialTheme.colorScheme.error else SkyBlue
+                    tint = if (staff.isActive) colorScheme.error else colorScheme.primary
                 )
             }
         }
@@ -287,6 +355,7 @@ fun StaffAccountCard(
 
 @Composable
 fun ActivityLogCard(log: ActivityLog) {
+    val colorScheme = MaterialTheme.colorScheme
     val dateStr = remember(log.timestamp) {
         SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()).format(Date(log.timestamp))
     }
@@ -294,8 +363,8 @@ fun ActivityLogCard(log: ActivityLog) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -305,47 +374,58 @@ fun ActivityLogCard(log: ActivityLog) {
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(LightSkyBlue),
+                    .background(colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.History, contentDescription = null, tint = SkyBlue)
+                Icon(Icons.Default.History, contentDescription = null, tint = colorScheme.primary)
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(log.action, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = TextBlack)
-                Text("${log.userName} (${log.userRole})", style = MaterialTheme.typography.labelMedium, color = SkyBlue)
+                Text(log.action, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                Text("${log.userName} (${log.userRole})", style = MaterialTheme.typography.labelMedium, color = colorScheme.primary)
                 if (log.details.isNotBlank()) {
-                    Text(log.details, style = MaterialTheme.typography.bodySmall, color = TextGray)
+                    Text(log.details, style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
                 }
-                Text(dateStr, style = MaterialTheme.typography.labelSmall, color = TextGray.copy(alpha = 0.6f))
+                Text(dateStr, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddStaffDialog(
     isLoading: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String, String, String) -> Unit
+    onConfirm: (String, String, String, String, String, UserRole) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var phoneNumber by remember { mutableStateOf("") }
     var position by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(UserRole.STAFF) }
+    var roleExpanded by remember { mutableStateOf(false) }
+
+    val staffRoles = listOf(UserRole.STAFF, UserRole.DENTIST, UserRole.RECEPTIONIST)
+    val emailError = email.isNotEmpty() && !ValidationUtils.isValidEmail(email)
+    val passwordError = password.isNotEmpty() && !ValidationUtils.isValidPassword(password)
+    val isValid = name.isNotBlank() && ValidationUtils.isValidEmail(email) && ValidationUtils.isValidPassword(password)
 
     AlertDialog(
         onDismissRequest = { if (!isLoading) onDismiss() },
-        title = { Text("Add New Staff Account", fontWeight = FontWeight.Bold, color = TextBlack) },
+        title = { Text("Add New Staff Account", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Full Name") },
+                    label = { Text("Full Name *") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
@@ -353,7 +433,10 @@ fun AddStaffDialog(
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Email Address") },
+                    label = { Text("Email Address *") },
+                    isError = emailError,
+                    supportingText = if (emailError) { { Text("Invalid email address") } } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
@@ -361,16 +444,51 @@ fun AddStaffDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Temporary Password") },
+                    label = { Text("Temporary Password *") },
+                    isError = passwordError,
+                    supportingText = if (passwordError) { { Text("Minimum 6 characters") } } else null,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
                 )
+                ExposedDropdownMenuBox(
+                    expanded = roleExpanded,
+                    onExpandedChange = { roleExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedRole.name.lowercase().replaceFirstChar { it.uppercase() },
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Role") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = roleExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = roleExpanded,
+                        onDismissRequest = { roleExpanded = false }
+                    ) {
+                        staffRoles.forEach { role ->
+                            DropdownMenuItem(
+                                text = { Text(role.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                                onClick = {
+                                    selectedRole = role
+                                    roleExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = phoneNumber,
                     onValueChange = { phoneNumber = it },
                     label = { Text("Phone Number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
@@ -387,17 +505,12 @@ fun AddStaffDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    if (name.isNotBlank() && email.isNotBlank() && password.isNotBlank()) {
-                        onConfirm(name, email, password, phoneNumber, position)
-                    }
-                },
-                enabled = !isLoading,
-                colors = ButtonDefaults.buttonColors(containerColor = SkyBlue),
+                onClick = { onConfirm(name, email, password, phoneNumber, position, selectedRole) },
+                enabled = isValid && !isLoading,
                 shape = RoundedCornerShape(12.dp)
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
                 } else {
                     Text("Create Account", fontWeight = FontWeight.Bold)
                 }
@@ -405,14 +518,14 @@ fun AddStaffDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isLoading) {
-                Text("Cancel", color = TextGray)
+                Text("Cancel")
             }
         },
-        containerColor = Color.White,
         shape = RoundedCornerShape(24.dp)
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditStaffDialog(
     staff: User,
@@ -423,24 +536,59 @@ fun EditStaffDialog(
     var name by remember { mutableStateOf(staff.name) }
     var phoneNumber by remember { mutableStateOf(staff.phoneNumber) }
     var position by remember { mutableStateOf(staff.position) }
+    var selectedRole by remember { mutableStateOf(staff.role) }
+    var roleExpanded by remember { mutableStateOf(false) }
+    val staffRoles = listOf(UserRole.STAFF, UserRole.DENTIST, UserRole.RECEPTIONIST)
 
     AlertDialog(
         onDismissRequest = { if (!isLoading) onDismiss() },
-        title = { Text("Edit Staff Account", fontWeight = FontWeight.Bold, color = TextBlack) },
+        title = { Text("Edit Staff Account", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Full Name") },
+                    label = { Text("Full Name *") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
                 )
+                ExposedDropdownMenuBox(
+                    expanded = roleExpanded,
+                    onExpandedChange = { roleExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedRole.name.lowercase().replaceFirstChar { it.uppercase() },
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Role") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = roleExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = roleExpanded,
+                        onDismissRequest = { roleExpanded = false }
+                    ) {
+                        staffRoles.forEach { role ->
+                            DropdownMenuItem(
+                                text = { Text(role.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                                onClick = {
+                                    selectedRole = role
+                                    roleExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = phoneNumber,
                     onValueChange = { phoneNumber = it },
                     label = { Text("Phone Number") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true
@@ -459,15 +607,21 @@ fun EditStaffDialog(
             Button(
                 onClick = {
                     if (name.isNotBlank()) {
-                        onConfirm(staff.copy(name = name, phoneNumber = phoneNumber, position = position))
+                        onConfirm(
+                            staff.copy(
+                                name = name.trim(),
+                                phoneNumber = phoneNumber.trim(),
+                                position = position.trim(),
+                                role = selectedRole
+                            )
+                        )
                     }
                 },
-                enabled = !isLoading,
-                colors = ButtonDefaults.buttonColors(containerColor = SkyBlue),
+                enabled = name.isNotBlank() && !isLoading,
                 shape = RoundedCornerShape(12.dp)
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
                 } else {
                     Text("Save Changes", fontWeight = FontWeight.Bold)
                 }
@@ -475,10 +629,9 @@ fun EditStaffDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isLoading) {
-                Text("Cancel", color = TextGray)
+                Text("Cancel")
             }
         },
-        containerColor = Color.White,
         shape = RoundedCornerShape(24.dp)
     )
 }

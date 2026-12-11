@@ -1,13 +1,14 @@
 package com.example.avenidodentalclinic.ui
 
-import android.util.Log
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,13 +27,14 @@ import com.example.avenidodentalclinic.ui.billing.BillingScreen
 import com.example.avenidodentalclinic.ui.components.ComingSoonScreen
 import com.example.avenidodentalclinic.ui.dashboard.DashboardScreen
 import com.example.avenidodentalclinic.ui.dashboard.StaffDashboardScreen
-import com.example.avenidodentalclinic.ui.patient.AddPatientScreen
-import com.example.avenidodentalclinic.ui.patient.AddTreatmentRecordScreen
-import com.example.avenidodentalclinic.ui.patient.PatientProfileScreen
-import com.example.avenidodentalclinic.ui.patient.PatientListScreen
-import com.example.avenidodentalclinic.ui.patient.PatientProfileViewModel
 import com.example.avenidodentalclinic.ui.notifications.NotificationsScreen
 import com.example.avenidodentalclinic.ui.notifications.NotificationsViewModel
+import com.example.avenidodentalclinic.ui.patient.AddPatientScreen
+import com.example.avenidodentalclinic.ui.patient.AddTreatmentRecordScreen
+import com.example.avenidodentalclinic.ui.patient.PatientListScreen
+import com.example.avenidodentalclinic.ui.patient.PatientProfileScreen
+import com.example.avenidodentalclinic.ui.patient.PatientProfileViewModel
+import com.example.avenidodentalclinic.ui.reports.ReportsScreen
 import com.example.avenidodentalclinic.ui.settings.SettingsScreen
 import com.example.avenidodentalclinic.ui.staff.StaffManagementScreen
 import com.example.avenidodentalclinic.ui.treatment.AddTreatmentScreen
@@ -45,86 +47,109 @@ fun MainApp(
 ) {
     val navController = rememberNavController()
     val currentUser by viewModel.currentUser.collectAsState()
+    val isAuthResolved by viewModel.isAuthResolved.collectAsState()
     val unreadNotificationsCount by notificationsViewModel.unreadCount.collectAsState()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val snackbarHostState = remember { SnackbarHostState() }
+    val colorScheme = MaterialTheme.colorScheme
+
+    if (!isAuthResolved) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = colorScheme.background
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = colorScheme.primary)
+            }
+        }
+        return
+    }
 
     val currentRoute = currentDestination?.route
-    val showBottomBar = currentUser != null && 
-        currentRoute != null && 
-        !currentRoute.startsWith("coming_soon") && 
-        currentRoute in listOf(
-            Screen.Dashboard.route,
-            Screen.PatientList.route,
-            Screen.Notifications.route,
-            Screen.Reports.route,
-            "treatments",
-            Screen.Settings.route
-        )
+    val topLevelRoutes = listOf(
+        Screen.Dashboard.route,
+        Screen.PatientList.route,
+        "treatments",
+        Screen.Notifications.route,
+        Screen.Settings.route
+    )
 
-    val SkyBlue = Color(0xFF2196F3)
-    val LightSkyBlue = Color(0xFFE3F2FD)
+    // Keep auth navigation synchronized if session expires or account gets deactivated
+    LaunchedEffect(currentUser, currentRoute) {
+        val isAuthRoute = currentRoute == Screen.Login.route || currentRoute == Screen.Register.route
+        if (currentUser == null && currentRoute != null && !isAuthRoute) {
+            navController.navigate(Screen.Login.route) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
+    val showBottomBar = currentUser != null && currentRoute in topLevelRoutes
+
+    val navigateToTopLevel: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar(
-                    containerColor = Color.White,
-                    tonalElevation = 8.dp
+                    containerColor = colorScheme.surface,
+                    tonalElevation = 4.dp
                 ) {
                     val items = listOf(
                         NavigationItem("Home", Screen.Dashboard.route, Icons.Default.Home),
                         NavigationItem("Patients", Screen.PatientList.route, Icons.Default.People),
                         NavigationItem("Treatments", "treatments", Icons.Default.MedicalServices),
-                        NavigationItem("Notifications", Screen.Notifications.route, Icons.Default.Notifications),
+                        NavigationItem("Alerts", Screen.Notifications.route, Icons.Default.Notifications),
                         NavigationItem("Settings", Screen.Settings.route, Icons.Default.Settings)
                     )
 
                     items.forEach { item ->
                         val isSelected = currentDestination?.hierarchy?.any { it.route == item.route } == true
                         NavigationBarItem(
-                            icon = { 
+                            icon = {
                                 BadgedBox(
                                     badge = {
                                         if (item.route == Screen.Notifications.route && unreadNotificationsCount > 0) {
                                             Badge {
-                                                Text(unreadNotificationsCount.toString())
+                                                Text(
+                                                    if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString()
+                                                )
                                             }
                                         }
                                     }
                                 ) {
                                     Icon(
-                                        item.icon, 
-                                        contentDescription = item.title,
-                                        tint = if (isSelected) SkyBlue else Color.Black
+                                        item.icon,
+                                        contentDescription = item.title
                                     )
                                 }
                             },
-                            label = { 
+                            label = {
                                 Text(
                                     item.title,
-                                    color = if (isSelected) SkyBlue else Color.Black,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                                ) 
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
                             },
                             selected = isSelected,
-                            onClick = {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTopLevel(item.route) },
                             colors = NavigationBarItemDefaults.colors(
-                                indicatorColor = LightSkyBlue,
-                                selectedIconColor = SkyBlue,
-                                unselectedIconColor = Color.Black,
-                                selectedTextColor = SkyBlue,
-                                unselectedTextColor = Color.Black
+                                indicatorColor = colorScheme.primaryContainer,
+                                selectedIconColor = colorScheme.primary,
+                                unselectedIconColor = colorScheme.onSurfaceVariant,
+                                selectedTextColor = colorScheme.primary,
+                                unselectedTextColor = colorScheme.onSurfaceVariant
                             )
                         )
                     }
@@ -132,9 +157,13 @@ fun MainApp(
             }
         }
     ) { innerPadding ->
+        val initialDestination = remember {
+            if (currentUser == null) Screen.Login.route else Screen.Dashboard.route
+        }
+
         NavHost(
             navController = navController,
-            startDestination = if (currentUser == null) Screen.Login.route else Screen.Dashboard.route,
+            startDestination = initialDestination,
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(Screen.Login.route) {
@@ -153,44 +182,51 @@ fun MainApp(
                 RegisterScreen(
                     onRegisterSuccess = {
                         navController.navigate(Screen.Dashboard.route) {
-                            popUpTo(Screen.Register.route) { inclusive = true }
+                            popUpTo(Screen.Login.route) { inclusive = true }
                         }
                     },
                     onNavigateToLogin = {
-                        navController.navigate(Screen.Login.route)
+                        navController.popBackStack()
                     }
                 )
             }
             composable(Screen.Dashboard.route) {
-                if (currentUser?.role == UserRole.STAFF) {
-                    StaffDashboardScreen(
-                        currentUser = currentUser,
-                        onAddPatient = { navController.navigate("add_patient") },
-                        onAddTreatment = { navController.navigate("add_treatment") },
-                        onPatientClick = { patientId ->
-                            navController.navigate(Screen.PatientProfile.createRoute(patientId))
-                        }
-                    )
-                } else {
+                if (currentUser?.role == UserRole.ADMIN) {
                     DashboardScreen(
+                        currentUser = currentUser,
+                        unreadNotificationsCount = unreadNotificationsCount,
                         onAddPatient = { navController.navigate("add_patient") },
                         onAddTreatment = { navController.navigate("add_treatment") },
+                        onOpenBilling = { navController.navigate(Screen.Billing.route) },
+                        onOpenReports = { navController.navigate(Screen.Reports.route) },
+                        onOpenNotifications = { navigateToTopLevel(Screen.Notifications.route) },
                         onPatientClick = { patientId ->
-                            Log.d("Navigation", "Dashboard: Navigating to patient profile with ID: $patientId")
                             navController.navigate(Screen.PatientProfile.createRoute(patientId))
                         },
                         onManageStaff = {
                             navController.navigate(Screen.StaffManagement.route)
                         }
                     )
+                } else {
+                    StaffDashboardScreen(
+                        currentUser = currentUser,
+                        unreadNotificationsCount = unreadNotificationsCount,
+                        onAddPatient = { navController.navigate("add_patient") },
+                        onOpenBilling = { navController.navigate(Screen.Billing.route) },
+                        onOpenReports = { navController.navigate(Screen.Reports.route) },
+                        onOpenNotifications = { navigateToTopLevel(Screen.Notifications.route) },
+                        onOpenPatients = { navigateToTopLevel(Screen.PatientList.route) },
+                        onPatientClick = { patientId ->
+                            navController.navigate(Screen.PatientProfile.createRoute(patientId))
+                        }
+                    )
                 }
             }
-            
+
             // Patients
             composable(Screen.PatientList.route) {
                 PatientListScreen(
                     onPatientClick = { patientId ->
-                        Log.d("Navigation", "PatientList: Navigating to patient profile with ID: $patientId")
                         navController.navigate(Screen.PatientProfile.createRoute(patientId))
                     },
                     onAddPatientClick = {
@@ -199,9 +235,12 @@ fun MainApp(
                 )
             }
             composable("add_patient") {
-                AddPatientScreen(onSuccess = { navController.popBackStack() }, onBack = { navController.popBackStack() })
+                AddPatientScreen(
+                    onSuccess = { navController.popBackStack() },
+                    onBack = { navController.popBackStack() }
+                )
             }
-            
+
             composable(
                 route = Screen.PatientProfile.route,
                 arguments = listOf(navArgument("patientId") { type = NavType.StringType })
@@ -214,7 +253,7 @@ fun MainApp(
                     currentUser = currentUser
                 )
             }
-            
+
             composable(
                 route = Screen.EditPatient.route,
                 arguments = listOf(navArgument("patientId") { type = NavType.StringType })
@@ -233,44 +272,75 @@ fun MainApp(
             ) { backStackEntry ->
                 val patientProfileViewModel: PatientProfileViewModel = hiltViewModel(backStackEntry)
                 val patient by patientProfileViewModel.patient.collectAsState()
-                
-                patient?.let {
-                    AddTreatmentRecordScreen(
-                        patient = it,
-                        onSuccess = { navController.popBackStack() },
-                        onBack = { navController.popBackStack() },
-                        detailViewModel = patientProfileViewModel
-                    )
+                val isLoading by patientProfileViewModel.isLoadingPatient.collectAsState()
+
+                when {
+                    isLoading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    patient != null -> {
+                        AddTreatmentRecordScreen(
+                            patient = patient!!,
+                            defaultDentistName = currentUser?.name ?: "",
+                            onSuccess = { navController.popBackStack() },
+                            onBack = { navController.popBackStack() },
+                            detailViewModel = patientProfileViewModel
+                        )
+                    }
+                    else -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Patient not found")
+                        }
+                    }
                 }
             }
 
             // Treatments
             composable("treatments") {
-                TreatmentListScreen(onAddTreatment = { navController.navigate("add_treatment") })
+                TreatmentListScreen(
+                    onAddTreatment = { navController.navigate("add_treatment") },
+                    currentUser = currentUser
+                )
             }
             composable("add_treatment") {
-                AddTreatmentScreen(onSuccess = { navController.popBackStack() }, onBack = { navController.popBackStack() })
+                if (!com.example.avenidodentalclinic.domain.model.RolePermissions.canManageTreatmentCatalog(currentUser)) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    AddTreatmentScreen(
+                        onSuccess = { navController.popBackStack() },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
 
             // Notifications
             composable(Screen.Notifications.route) {
-                NotificationsScreen()
+                NotificationsScreen(
+                    onPatientClick = { patientId ->
+                        navController.navigate(Screen.PatientProfile.createRoute(patientId))
+                    }
+                )
             }
 
             // Billing
             composable(Screen.Billing.route) {
                 BillingScreen(
                     onAddInvoice = { navController.navigate(Screen.AddInvoice.createRoute()) },
+                    onBack = { navController.popBackStack() },
                     currentUser = currentUser
                 )
             }
             composable(
                 route = Screen.AddInvoice.route,
-                arguments = listOf(navArgument("patientId") { 
-                    type = NavType.StringType
-                    nullable = true
-                    defaultValue = null
-                })
+                arguments = listOf(
+                    navArgument("patientId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
             ) { backStackEntry ->
                 val patientId = backStackEntry.arguments?.getString("patientId")
                 AddInvoiceScreen(
@@ -280,6 +350,17 @@ fun MainApp(
                 )
             }
 
+            // Reports
+            composable(Screen.Reports.route) {
+                ReportsScreen(
+                    onBack = { navController.popBackStack() },
+                    onPatientClick = { patientId ->
+                        navController.navigate(Screen.PatientProfile.createRoute(patientId))
+                    }
+                )
+            }
+
+            // Settings
             composable(Screen.Settings.route) {
                 SettingsScreen(
                     currentUser = currentUser,
@@ -291,12 +372,18 @@ fun MainApp(
                     },
                     onManageStaff = {
                         navController.navigate(Screen.StaffManagement.route)
+                    },
+                    onOpenBilling = {
+                        navController.navigate(Screen.Billing.route)
+                    },
+                    onOpenReports = {
+                        navController.navigate(Screen.Reports.route)
                     }
                 )
             }
+
             composable(Screen.StaffManagement.route) {
                 if (currentUser?.role != UserRole.ADMIN) {
-                    // Block unauthorized manual navigation URL access
                     LaunchedEffect(Unit) {
                         navController.popBackStack()
                     }
@@ -306,6 +393,7 @@ fun MainApp(
                     )
                 }
             }
+
             composable(Screen.ComingSoon.route) { backStackEntry ->
                 val featureName = backStackEntry.arguments?.getString("featureName") ?: "Feature"
                 ComingSoonScreen(
@@ -316,9 +404,6 @@ fun MainApp(
                         }
                     }
                 )
-            }
-            composable(Screen.Reports.route) { 
-                ComingSoonScreen(featureName = "Reports", onBack = { navController.popBackStack() })
             }
         }
     }

@@ -4,76 +4,122 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.MedicalServices
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.avenidodentalclinic.domain.model.RolePermissions
 import com.example.avenidodentalclinic.domain.model.Treatment
+import com.example.avenidodentalclinic.domain.model.User
 import com.example.avenidodentalclinic.util.Resource
-import java.util.Locale
+import com.example.avenidodentalclinic.util.ValidationUtils
 
-val SkyBlue = Color(0xFF2196F3)
-val LightSkyBlue = Color(0xFFE3F2FD)
-val TextBlack = Color(0xFF000000)
-val TextGray = Color(0xFF757575)
-val BackgroundWhite = Color(0xFFFFFFFF)
-val BackgroundLightGray = Color(0xFFF8F9FE)
+private enum class TreatmentSort(val label: String) {
+    NAME_ASC("A–Z"),
+    PRICE_ASC("Price: Low"),
+    PRICE_DESC("Price: High")
+}
+
+private fun resolveTreatmentCategory(treatment: Treatment): String = when {
+    treatment.name.contains("Braces", ignoreCase = true) || treatment.name.contains("Retainer", ignoreCase = true) -> "Orthodontics"
+    treatment.name.contains("Cleaning", ignoreCase = true) ||
+        treatment.name.contains("Prophylaxis", ignoreCase = true) ||
+        treatment.name.contains("Fluoride", ignoreCase = true) ||
+        treatment.name.contains("Sealant", ignoreCase = true) -> "Preventive"
+    treatment.name.contains("Filling", ignoreCase = true) ||
+        treatment.name.contains("Extraction", ignoreCase = true) ||
+        treatment.name.contains("Root Canal", ignoreCase = true) ||
+        treatment.name.contains("Crown", ignoreCase = true) ||
+        treatment.name.contains("Bridge", ignoreCase = true) ||
+        treatment.name.contains("Denture", ignoreCase = true) -> "Restorative"
+    treatment.name.contains("Whitening", ignoreCase = true) || treatment.name.contains("Veneer", ignoreCase = true) -> "Cosmetic"
+    treatment.name.contains("X-Ray", ignoreCase = true) || treatment.name.contains("Consultation", ignoreCase = true) -> "Diagnostic"
+    else -> "General"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TreatmentListScreen(
     onAddTreatment: () -> Unit,
+    currentUser: User? = null,
     viewModel: TreatmentViewModel = hiltViewModel()
 ) {
+    val canManageCatalog = RolePermissions.canManageTreatmentCatalog(currentUser)
+    val canDeleteCatalog = RolePermissions.canDeleteTreatmentCatalog(currentUser)
     val treatments by viewModel.treatments.collectAsState()
+    val activeCasesCount by viewModel.activePatientTreatmentsCount.collectAsState()
     val operationState by viewModel.operationState.collectAsState()
+
     var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var sortOption by remember { mutableStateOf(TreatmentSort.NAME_ASC) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var treatmentToEdit by remember { mutableStateOf<Treatment?>(null) }
     var treatmentToDelete by remember { mutableStateOf<Treatment?>(null) }
-    val snackbarHostState = remember { SnackbarHostState() }
 
-    val totalValue = treatments.sumOf { it.standardPrice }
-    val totalTreatments = treatments.size
-    val activeTreatments = treatments.size // Mocking active treatments as total for consistency
+    val snackbarHostState = remember { SnackbarHostState() }
+    val colorScheme = MaterialTheme.colorScheme
+
+    val categories = listOf("All", "Preventive", "Restorative", "Orthodontics", "Cosmetic", "Diagnostic", "General")
+    val avgPrice = remember(treatments) {
+        if (treatments.isEmpty()) 0.0 else treatments.sumOf { it.standardPrice } / treatments.size
+    }
+
+    val filteredTreatments = remember(treatments, searchQuery, selectedCategory, sortOption) {
+        val filtered = treatments.filter { treatment ->
+            val matchesSearch = searchQuery.isBlank() ||
+                treatment.name.contains(searchQuery, ignoreCase = true) ||
+                treatment.description.contains(searchQuery, ignoreCase = true)
+            val matchesCategory = selectedCategory == "All" || resolveTreatmentCategory(treatment) == selectedCategory
+            matchesSearch && matchesCategory
+        }
+        when (sortOption) {
+            TreatmentSort.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
+            TreatmentSort.PRICE_ASC -> filtered.sortedBy { it.standardPrice }
+            TreatmentSort.PRICE_DESC -> filtered.sortedByDescending { it.standardPrice }
+        }
+    }
 
     LaunchedEffect(operationState) {
         if (operationState is Resource.Success) {
             snackbarHostState.showSnackbar(operationState.message ?: "Operation successful")
+            viewModel.resetOperationState()
         } else if (operationState is Resource.Error) {
             snackbarHostState.showSnackbar(operationState.message ?: "Error occurred")
+            viewModel.resetOperationState()
         }
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = BackgroundLightGray,
+        containerColor = colorScheme.background,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = onAddTreatment,
-                containerColor = SkyBlue,
-                contentColor = Color.White,
-                shape = CircleShape,
-                modifier = Modifier.padding(bottom = 16.dp, end = 8.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add Treatment")
+            if (canManageCatalog) {
+                FloatingActionButton(
+                    onClick = onAddTreatment,
+                    containerColor = colorScheme.primary,
+                    contentColor = colorScheme.onPrimary,
+                    shape = CircleShape,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add Treatment")
+                }
             }
         }
     ) { innerPadding ->
@@ -86,34 +132,34 @@ fun TreatmentListScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
                     Text(
                         text = "Treatments",
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Black,
-                        color = TextBlack
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onBackground
                     )
                     Text(
-                        text = "Manage all dental treatments",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextGray
+                        text = "Service catalog & standard pricing",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .background(LightSkyBlue, RoundedCornerShape(12.dp)),
+                        .size(44.dp)
+                        .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.MedicalServices,
                         contentDescription = null,
-                        tint = SkyBlue,
-                        modifier = Modifier.size(24.dp)
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -124,92 +170,133 @@ fun TreatmentListScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .shadow(elevation = 2.dp, shape = RoundedCornerShape(24.dp))
-                    .background(BackgroundWhite, RoundedCornerShape(24.dp)),
-                placeholder = { Text("Search treatments...", color = TextGray) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextBlack) },
-                trailingIcon = { 
-                    IconButton(onClick = { /* Filter logic */ }) {
-                        Icon(Icons.Default.FilterList, contentDescription = "Filter", tint = SkyBlue)
+                    .padding(horizontal = 20.dp),
+                placeholder = { Text("Search treatments...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colorScheme.primary) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                        }
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = SkyBlue.copy(alpha = 0.5f),
-                    unfocusedBorderColor = Color.Transparent,
-                    cursorColor = SkyBlue
+                    focusedContainerColor = colorScheme.surface,
+                    unfocusedContainerColor = colorScheme.surface
                 ),
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Category Chips
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(categories) { category ->
+                    FilterChip(
+                        selected = selectedCategory == category,
+                        onClick = { selectedCategory = category },
+                        label = { Text(category) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Summary Section
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SummaryCard(
                     modifier = Modifier.weight(1f),
                     icon = Icons.Default.MedicalServices,
-                    label = "Total Treatments",
-                    value = "$totalTreatments"
+                    label = "Services",
+                    value = "${treatments.size}"
                 )
                 SummaryCard(
-                    modifier = Modifier.weight(1.2f),
+                    modifier = Modifier.weight(1.25f),
                     icon = Icons.AutoMirrored.Filled.TrendingUp,
-                    label = "Total Value",
-                    value = "₱${String.format(Locale.getDefault(), "%,.1f", totalValue)}"
+                    label = "Avg. Price",
+                    value = ValidationUtils.formatCurrency(avgPrice)
                 )
                 SummaryCard(
                     modifier = Modifier.weight(1f),
-                    icon = Icons.AutoMirrored.Filled.TrendingUp,
-                    label = "Active Treatments",
-                    value = "$activeTreatments"
+                    icon = Icons.Default.PendingActions,
+                    label = "Active Cases",
+                    value = "$activeCasesCount"
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "All Treatments",
+                    text = "Catalog (${filteredTreatments.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = colorScheme.onBackground
                 )
-                Text(
-                    text = "Sort by: A-Z",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextBlack,
-                    fontWeight = FontWeight.Medium
-                )
+                Box {
+                    TextButton(onClick = { showSortMenu = true }) {
+                        Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Sort: ${sortOption.label}", style = MaterialTheme.typography.labelLarge)
+                    }
+                    DropdownMenu(
+                        expanded = showSortMenu,
+                        onDismissRequest = { showSortMenu = false }
+                    ) {
+                        TreatmentSort.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                onClick = {
+                                    sortOption = option
+                                    showSortMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
             }
 
-            val filteredTreatments = treatments.filter {
-                it.name.contains(searchQuery, ignoreCase = true)
-            }
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp, start = 24.dp, end = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                items(filteredTreatments, key = { it.id }) { treatment ->
-                    TreatmentItem(
-                        treatment = treatment,
-                        onClick = { treatmentToEdit = treatment },
-                        onDelete = { treatmentToDelete = treatment }
+            if (filteredTreatments.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "No treatments match your search.",
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium
                     )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp, start = 20.dp, end = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredTreatments, key = { it.id }) { treatment ->
+                        TreatmentItem(
+                            treatment = treatment,
+                            canEdit = canManageCatalog,
+                            canDelete = canDeleteCatalog,
+                            onClick = { if (canManageCatalog) treatmentToEdit = treatment },
+                            onDelete = { if (canDeleteCatalog) treatmentToDelete = treatment }
+                        )
+                    }
                 }
             }
         }
@@ -245,11 +332,12 @@ fun SummaryCard(
     label: String,
     value: String
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
-        modifier = modifier.height(110.dp),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = BackgroundWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        modifier = modifier.height(98.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
@@ -259,15 +347,15 @@ fun SummaryCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .background(LightSkyBlue, RoundedCornerShape(8.dp)),
+                    .size(30.dp)
+                    .background(colorScheme.primaryContainer, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = SkyBlue,
-                    modifier = Modifier.size(18.dp)
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Column {
@@ -275,16 +363,15 @@ fun SummaryCard(
                     text = value,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack,
+                    color = colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextGray,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
                 )
             }
         }
@@ -292,101 +379,109 @@ fun SummaryCard(
 }
 
 @Composable
-fun TreatmentItem(treatment: Treatment, onClick: () -> Unit, onDelete: () -> Unit) {
-    val category = when {
-        treatment.name.contains("Braces", ignoreCase = true) -> "Orthodontics"
-        treatment.name.contains("Cleaning", ignoreCase = true) || treatment.name.contains("Prophylaxis", ignoreCase = true) -> "Preventive"
-        treatment.name.contains("Filling", ignoreCase = true) || treatment.name.contains("Extraction", ignoreCase = true) -> "Restorative"
-        treatment.name.contains("Whitening", ignoreCase = true) || treatment.name.contains("Veneer", ignoreCase = true) -> "Cosmetic"
-        treatment.name.contains("X-Ray", ignoreCase = true) || treatment.name.contains("Consultation", ignoreCase = true) -> "Diagnostic"
-        else -> "General"
-    }
+fun TreatmentItem(
+    treatment: Treatment,
+    canEdit: Boolean = true,
+    canDelete: Boolean = true,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val category = resolveTreatmentCategory(treatment)
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .shadow(elevation = 2.dp, shape = RoundedCornerShape(22.dp)),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = BackgroundWhite)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(enabled = canEdit, onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
             modifier = Modifier
-                .padding(16.dp)
+                .padding(14.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .background(LightSkyBlue, RoundedCornerShape(12.dp)),
+                    .size(48.dp)
+                    .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.MedicalServices,
                     contentDescription = null,
-                    tint = SkyBlue,
-                    modifier = Modifier.size(28.dp)
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            
-            Spacer(modifier = Modifier.width(16.dp))
-            
+
+            Spacer(modifier = Modifier.width(14.dp))
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = treatment.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = colorScheme.onSurface
                 )
                 if (treatment.description.isNotEmpty()) {
                     Text(
                         text = treatment.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextGray,
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    color = LightSkyBlue,
-                    shape = RoundedCornerShape(8.dp)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = category,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SkyBlue,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Surface(
+                        color = colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = category,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (treatment.estimatedDuration.isNotBlank()) {
+                        Text(
+                            text = treatment.estimatedDuration,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Column(horizontalAlignment = Alignment.End) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "₱${String.format(Locale.getDefault(), "%,.1f", treatment.standardPrice)}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = SkyBlue,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(onClick = onDelete) {
+                Text(
+                    text = ValidationUtils.formatCurrency(treatment.standardPrice),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                if (canDelete) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            imageVector = Icons.Default.Delete,
+                            imageVector = Icons.Default.DeleteOutline,
                             contentDescription = "Delete",
-                            tint = TextBlack,
+                            tint = colorScheme.error,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                    contentDescription = null,
-                    tint = TextGray.copy(alpha = 0.3f),
-                    modifier = Modifier.size(12.dp)
-                )
             }
         }
     }
@@ -401,16 +496,22 @@ fun EditTreatmentDialog(
     var name by remember { mutableStateOf(treatment.name) }
     var description by remember { mutableStateOf(treatment.description) }
     var price by remember { mutableStateOf(treatment.standardPrice.toString()) }
+    var duration by remember { mutableStateOf(treatment.estimatedDuration) }
+
+    val parsedPrice = price.toDoubleOrNull()
+    val priceError = price.isNotBlank() && (parsedPrice == null || parsedPrice < 0.0)
+    val isValid = name.isNotBlank() && parsedPrice != null && parsedPrice >= 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit Treatment") },
+        title = { Text("Edit Treatment", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name") },
+                    label = { Text("Treatment Name *") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -422,18 +523,36 @@ fun EditTreatmentDialog(
                 OutlinedTextField(
                     value = price,
                     onValueChange = { price = it },
-                    label = { Text("Price") },
+                    label = { Text("Standard Price (₱) *") },
+                    isError = priceError,
+                    supportingText = if (priceError) { { Text("Enter a valid non-negative price") } } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = duration,
+                    onValueChange = { duration = it },
+                    label = { Text("Estimated Duration") },
+                    placeholder = { Text("e.g. 30 mins") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 onClick = {
-                    val updatedPrice = price.toDoubleOrNull() ?: treatment.standardPrice
-                    onConfirm(treatment.copy(name = name, description = description, standardPrice = updatedPrice))
+                    onConfirm(
+                        treatment.copy(
+                            name = name.trim(),
+                            description = description.trim(),
+                            standardPrice = parsedPrice ?: treatment.standardPrice,
+                            estimatedDuration = duration.trim()
+                        )
+                    )
                 },
-                colors = ButtonDefaults.textButtonColors(contentColor = SkyBlue)
+                enabled = isValid
             ) {
                 Text("Save")
             }
@@ -454,12 +573,12 @@ fun DeleteConfirmationDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete Treatment?") },
-        text = { Text("Are you sure you want to delete ${treatment.name}?") },
+        title = { Text("Delete Treatment?", fontWeight = FontWeight.Bold) },
+        text = { Text("Are you sure you want to remove '${treatment.name}' from the treatment catalog?") },
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
-                colors = ButtonDefaults.textButtonColors(contentColor = Color.Black)
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
             ) {
                 Text("Delete")
             }

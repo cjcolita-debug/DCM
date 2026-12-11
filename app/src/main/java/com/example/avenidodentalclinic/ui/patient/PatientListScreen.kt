@@ -1,6 +1,5 @@
 package com.example.avenidodentalclinic.ui.patient
 
-import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,6 +9,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PeopleOutline
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -17,15 +18,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.avenidodentalclinic.domain.model.Patient
-import com.example.avenidodentalclinic.ui.theme.*
-import java.util.*
+import com.example.avenidodentalclinic.util.ValidationUtils
+
+private enum class PatientFilter(val label: String) {
+    ALL("All"),
+    WITH_BALANCE("With Balance")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,40 +39,56 @@ fun PatientListScreen(
 ) {
     val patients by viewModel.patients.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(PatientFilter.ALL) }
+    val colorScheme = MaterialTheme.colorScheme
+
+    val filteredPatients = remember(patients, searchQuery, selectedFilter) {
+        patients.filter { patient ->
+            val matchesQuery = searchQuery.isBlank() ||
+                patient.fullName.contains(searchQuery, ignoreCase = true) ||
+                patient.contactNumber.contains(searchQuery, ignoreCase = true)
+            val matchesFilter = when (selectedFilter) {
+                PatientFilter.ALL -> true
+                PatientFilter.WITH_BALANCE -> patient.outstandingBalance > 0.0
+            }
+            matchesQuery && matchesFilter
+        }
+    }
 
     Scaffold(
-        containerColor = Color.White,
+        containerColor = colorScheme.background,
         topBar = {
-            Column(modifier = Modifier.padding(top = 16.dp)) {
-                TopAppBar(
-                    title = {
+            TopAppBar(
+                title = {
+                    Column {
                         Text(
                             "Patients",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Black,
-                            color = TextBlack,
-                            letterSpacing = (-0.5).sp
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground
                         )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.White,
-                        titleContentColor = TextBlack
-                    ),
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                        Text(
+                            "${patients.size} registered patients",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = colorScheme.background,
+                    titleContentColor = colorScheme.onBackground
                 )
-            }
+            )
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onAddPatientClick,
-                containerColor = SkyBlue,
-                contentColor = Color.White,
+                containerColor = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
                 shape = CircleShape,
-                modifier = Modifier
-                    .padding(bottom = 16.dp, end = 8.dp)
-                    .size(60.dp)
+                modifier = Modifier.padding(bottom = 8.dp)
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Add Patient", modifier = Modifier.size(32.dp))
+                Icon(Icons.Default.Add, contentDescription = "Add Patient")
             }
         }
     ) { innerPadding ->
@@ -84,39 +103,82 @@ fun PatientListScreen(
                 onValueChange = { searchQuery = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp)
-                    .height(56.dp)
-                    .shadow(elevation = 2.dp, shape = RoundedCornerShape(28.dp)),
-                placeholder = { Text("Search patients...", color = TextGray) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = SkyBlue) },
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                placeholder = { Text("Search by name or phone...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colorScheme.primary) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
                 singleLine = true,
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedBorderColor = SkyBlue.copy(alpha = 0.5f),
-                    unfocusedBorderColor = BorderGray,
-                    cursorColor = SkyBlue
+                    focusedContainerColor = colorScheme.surface,
+                    unfocusedContainerColor = colorScheme.surface,
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = colorScheme.outlineVariant
                 )
             )
-            
-            val filteredPatients = patients.filter { 
-                it.fullName.contains(searchQuery, ignoreCase = true) 
+
+            // Filter Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PatientFilter.entries.forEach { filter ->
+                    val count = when (filter) {
+                        PatientFilter.ALL -> patients.size
+                        PatientFilter.WITH_BALANCE -> patients.count { it.outstandingBalance > 0.0 }
+                    }
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { selectedFilter = filter },
+                        label = { Text("${filter.label} ($count)") }
+                    )
+                }
             }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 16.dp, bottom = 100.dp), // Extra bottom padding for FAB
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(filteredPatients) { patient ->
-                    PatientItem(
-                        patient = patient, 
-                        onClick = { 
-                            Log.d("PatientList", "Tapped patient: ${patient.fullName}, ID: ${patient.id}")
-                            onPatientClick(patient.id) 
-                        }
-                    )
+            if (filteredPatients.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.PeopleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp),
+                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = if (searchQuery.isBlank() && selectedFilter == PatientFilter.ALL) {
+                                "No patients yet. Tap + to register your first patient."
+                            } else {
+                                "No patients match the current search or filter."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(filteredPatients, key = { it.id }) { patient ->
+                        PatientItem(
+                            patient = patient,
+                            onClick = { onPatientClick(patient.id) }
+                        )
+                    }
                 }
             }
         }
@@ -125,15 +187,16 @@ fun PatientListScreen(
 
 @Composable
 fun PatientItem(patient: Patient, onClick: () -> Unit) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .shadow(elevation = 1.dp, shape = RoundedCornerShape(20.dp))
+            .padding(horizontal = 20.dp)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
             modifier = Modifier
@@ -141,64 +204,72 @@ fun PatientItem(patient: Patient, onClick: () -> Unit) {
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Avatar Placeholder
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(50.dp)
                     .clip(CircleShape)
-                    .background(LightSkyBlue),
+                    .background(colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Person,
                     contentDescription = null,
-                    tint = SkyBlue,
-                    modifier = Modifier.size(28.dp)
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(26.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = patient.fullName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    color = colorScheme.onSurface
                 )
-                
+
                 Spacer(modifier = Modifier.height(2.dp))
-                
+
                 Text(
-                    text = "Age: ${patient.age ?: "N/A"} | ${patient.gender}",
+                    text = "Age: ${patient.age ?: "N/A"} • ${patient.gender.ifBlank { "Unspecified" }}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextGray
+                    color = colorScheme.onSurfaceVariant
                 )
-                
-                Text(
-                    text = patient.contactNumber,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextGray,
-                    letterSpacing = 0.5.sp
-                )
+
+                if (patient.contactNumber.isNotBlank()) {
+                    Text(
+                        text = patient.contactNumber,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        letterSpacing = 0.3.sp
+                    )
+                }
             }
 
-            if (patient.outstandingBalance > 0) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Balance",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextGray
-                    )
-                    Text(
-                        text = "₱${String.format(Locale.getDefault(), "%.2f", patient.outstandingBalance)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextBlack,
-                        fontWeight = FontWeight.Bold
-                    )
+            if (patient.outstandingBalance > 0.0) {
+                Surface(
+                    color = colorScheme.errorContainer,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Text(
+                            text = "Balance",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                        )
+                        Text(
+                            text = ValidationUtils.formatCurrency(patient.outstandingBalance),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
     }
 }
-

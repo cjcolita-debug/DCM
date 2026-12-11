@@ -7,7 +7,6 @@ import com.example.avenidodentalclinic.data.repository.DentalChartRepositoryImpl
 import com.example.avenidodentalclinic.data.repository.NotificationRepositoryImpl
 import com.example.avenidodentalclinic.data.repository.PatientFileRepositoryImpl
 import com.example.avenidodentalclinic.data.repository.PatientRepositoryImpl
-import com.example.avenidodentalclinic.data.repository.SmsRepositoryImpl
 import com.example.avenidodentalclinic.data.repository.StaffRepositoryImpl
 import com.example.avenidodentalclinic.data.repository.TreatmentRecordRepositoryImpl
 import com.example.avenidodentalclinic.data.repository.TreatmentRepositoryImpl
@@ -82,12 +81,6 @@ abstract class RepositoryModule {
     abstract fun bindClinicRepository(
         clinicRepositoryImpl: ClinicRepositoryImpl
     ): ClinicRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindSmsRepository(
-        smsRepositoryImpl: SmsRepositoryImpl
-    ): SmsRepository
 
     @Binds
     @Singleton

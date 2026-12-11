@@ -17,17 +17,14 @@ class SettingsViewModel @Inject constructor(
     private val userPreferencesRepository: UserPreferencesRepository
 ) : ViewModel() {
 
-    private val _clinicProfile = MutableStateFlow<ClinicProfile>(ClinicProfile())
     val clinicProfile: StateFlow<ClinicProfile> = clinicRepository.getClinicProfile()
         .map { it ?: ClinicProfile() }
+        .catch { emit(ClinicProfile()) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = ClinicProfile()
         )
-
-    val smsEnabled: StateFlow<Boolean> = userPreferencesRepository.smsNotificationsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val emailEnabled: StateFlow<Boolean> = userPreferencesRepository.emailNotificationsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -38,19 +35,13 @@ class SettingsViewModel @Inject constructor(
     fun updateClinicProfile(name: String, address: String, contact: String) {
         viewModelScope.launch {
             _updateResult.emit(Resource.Loading())
-            val profile = ClinicProfile(name, address, contact)
+            val profile = ClinicProfile(name.trim(), address.trim(), contact.trim())
             val result = clinicRepository.updateClinicProfile(profile)
             if (result.isSuccess) {
                 _updateResult.emit(Resource.Success(Unit))
             } else {
                 _updateResult.emit(Resource.Error(result.exceptionOrNull()?.message ?: "Failed to update profile"))
             }
-        }
-    }
-
-    fun toggleSmsNotifications(enabled: Boolean) {
-        viewModelScope.launch {
-            userPreferencesRepository.updateSmsNotifications(enabled)
         }
     }
 

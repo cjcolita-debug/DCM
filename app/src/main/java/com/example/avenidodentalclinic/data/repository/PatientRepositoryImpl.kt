@@ -1,7 +1,9 @@
 package com.example.avenidodentalclinic.data.repository
 
 import com.example.avenidodentalclinic.domain.model.Patient
+import com.example.avenidodentalclinic.domain.model.UserRole
 import com.example.avenidodentalclinic.domain.repository.PatientRepository
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -10,6 +12,7 @@ import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 class PatientRepositoryImpl @Inject constructor(
+    private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore
 ) : PatientRepository {
 
@@ -21,7 +24,7 @@ class PatientRepositoryImpl @Inject constructor(
                 return@addSnapshotListener
             }
             val patients = snapshot?.documents?.mapNotNull { doc ->
-                doc.toObject(Patient::class.java)?.copy(id = doc.id)
+                runCatching { doc.toObject(Patient::class.java)?.copy(id = doc.id) }.getOrNull()
             } ?: emptyList()
             trySend(patients)
         }
@@ -33,7 +36,7 @@ class PatientRepositoryImpl @Inject constructor(
             if (error != null) {
                 return@addSnapshotListener
             }
-            val patient = snapshot?.toObject(Patient::class.java)?.copy(id = snapshot.id)
+            val patient = runCatching { snapshot?.toObject(Patient::class.java)?.copy(id = snapshot.id) }.getOrNull()
             trySend(patient)
         }
         awaitClose { listener.remove() }
@@ -56,6 +59,36 @@ class PatientRepositoryImpl @Inject constructor(
     }
 
     override suspend fun deletePatient(id: String): Result<Unit> = try {
+        val uid = auth.currentUser?.uid ?: throw SecurityException("Authentication required.")
+        val userDoc = firestore.collection("users").document(uid).get().await()
+        val isAdmin = userDoc.getString("role") == UserRole.ADMIN.name && (userDoc.getBoolean("isActive") ?: false)
+        if (!isAdmin) {
+            throw SecurityException("Only active administrators can delete patient records.")
+        }
+
+        // Preserve financial integrity: block deletion if patient has invoices, payments, or balance
+        val patientSnap = patientsCollection.document(id).get().await()
+        val balance = patientSnap.getDouble("outstandingBalance") ?: 0.0
+        if (balance > 0.0) {
+            throw IllegalStateException("Cannot delete a patient with an outstanding balance.")
+        }
+        val invoicesSnap = firestore.collection("invoices")
+            .whereEqualTo("patientId", id)
+            .limit(1)
+            .get()
+            .await()
+        if (!invoicesSnap.isEmpty) {
+            throw IllegalStateException("Cannot delete a patient who has existing invoices or billing history.")
+        }
+        val paymentsSnap = firestore.collection("payments")
+            .whereEqualTo("patientId", id)
+            .limit(1)
+            .get()
+            .await()
+        if (!paymentsSnap.isEmpty) {
+            throw IllegalStateException("Cannot delete a patient who has recorded payment history.")
+        }
+
         patientsCollection.document(id).delete().await()
         Result.success(Unit)
     } catch (e: Exception) {
@@ -71,7 +104,7 @@ class PatientRepositoryImpl @Inject constructor(
                     return@addSnapshotListener
                 }
                 val patients = snapshot?.documents?.mapNotNull { doc ->
-                    doc.toObject(Patient::class.java)?.copy(id = doc.id)
+                    runCatching { doc.toObject(Patient::class.java)?.copy(id = doc.id) }.getOrNull()
                 } ?: emptyList()
                 trySend(patients)
             }

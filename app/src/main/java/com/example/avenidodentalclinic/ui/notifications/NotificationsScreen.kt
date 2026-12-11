@@ -1,7 +1,7 @@
 package com.example.avenidodentalclinic.ui.notifications
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,11 +14,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.avenidodentalclinic.domain.model.Notification
 import com.example.avenidodentalclinic.domain.model.NotificationType
@@ -29,20 +28,43 @@ import java.util.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsScreen(
+    onPatientClick: ((String) -> Unit)? = null,
     viewModel: NotificationsViewModel = hiltViewModel()
 ) {
     val notifications by viewModel.notifications.collectAsState()
+    val unreadCount by viewModel.unreadCount.collectAsState()
+    val colorScheme = MaterialTheme.colorScheme
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Notifications", fontWeight = FontWeight.Bold) },
+                title = {
+                    Column {
+                        Text("Notifications", fontWeight = FontWeight.Bold)
+                        if (unreadCount > 0) {
+                            Text(
+                                "$unreadCount unread",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.primary
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (unreadCount > 0) {
+                        TextButton(onClick = { viewModel.markAllAsRead() }) {
+                            Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Mark all read")
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = colorScheme.background
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = colorScheme.background
     ) { innerPadding ->
         if (notifications.isEmpty()) {
             Box(
@@ -56,13 +78,19 @@ fun NotificationsScreen(
                         Icons.Default.NotificationsNone,
                         contentDescription = null,
                         modifier = Modifier.size(64.dp),
-                        tint = Color.Gray.copy(alpha = 0.5f)
+                        tint = colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         "No notifications yet",
-                        color = Color.Gray,
+                        color = colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Updates for new patients, treatments, and payments will appear here.",
+                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
@@ -71,12 +99,20 @@ fun NotificationsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(bottom = 16.dp)
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
             ) {
-                items(notifications) { notification ->
+                items(notifications, key = { it.id }) { notification ->
                     NotificationItem(
                         notification = notification,
-                        onClick = { viewModel.markAsRead(notification.id) }
+                        onClick = {
+                            if (!notification.read) {
+                                viewModel.markAsRead(notification.id)
+                            }
+                            notification.patientId?.takeIf { it.isNotBlank() }?.let { pid ->
+                                onPatientClick?.invoke(pid)
+                            }
+                        },
+                        onDelete = { viewModel.deleteNotification(notification.id) }
                     )
                 }
             }
@@ -87,8 +123,10 @@ fun NotificationsScreen(
 @Composable
 fun NotificationItem(
     notification: Notification,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val icon = when (notification.type) {
         NotificationType.PAYMENT_RECEIVED -> Icons.Default.Payments
         NotificationType.NEW_PATIENT -> Icons.Default.PersonAdd
@@ -98,7 +136,7 @@ fun NotificationItem(
         NotificationType.GENERAL -> Icons.Default.Notifications
     }
 
-    val backgroundColor = when (notification.type) {
+    val badgeColor = when (notification.type) {
         NotificationType.PAYMENT_RECEIVED -> PastelBlue
         NotificationType.NEW_PATIENT -> PastelGreen
         NotificationType.OUTSTANDING_BALANCE -> PastelOrange
@@ -107,35 +145,44 @@ fun NotificationItem(
         NotificationType.GENERAL -> PastelPink
     }
 
+    val containerColor = if (notification.read) {
+        colorScheme.surface
+    } else {
+        colorScheme.primaryContainer.copy(alpha = 0.4f).compositeOver(colorScheme.surface)
+    }
+
     Card(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clickable { onClick() },
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (notification.read) Color.White else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.1f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (notification.read) 2.dp else 4.dp)
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = if (notification.read) {
+            null
+        } else {
+            BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.25f))
+        },
+        elevation = CardDefaults.cardElevation(defaultElevation = if (notification.read) 1.dp else 2.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(backgroundColor),
+                    .background(badgeColor),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = null, tint = Primary)
             }
-            
-            Spacer(modifier = Modifier.width(16.dp))
-            
+
+            Spacer(modifier = Modifier.width(14.dp))
+
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -146,35 +193,46 @@ fun NotificationItem(
                         text = notification.title,
                         fontWeight = if (notification.read) FontWeight.Medium else FontWeight.Bold,
                         style = MaterialTheme.typography.bodyLarge,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    
+
                     if (!notification.read) {
+                        Spacer(modifier = Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(Primary)
+                                .background(colorScheme.primary)
                         )
                     }
                 }
-                
+
                 Text(
                     text = notification.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (notification.read) Color.Gray else Color.DarkGray,
+                    color = colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                
+
                 Spacer(modifier = Modifier.height(4.dp))
-                
+
                 Text(
                     text = formatTimestamp(notification.timestamp.toDate()),
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                )
+            }
+
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Default.DeleteOutline,
+                    contentDescription = "Delete notification",
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -184,8 +242,10 @@ fun NotificationItem(
 fun formatTimestamp(date: Date): String {
     val now = Calendar.getInstance()
     val time = Calendar.getInstance().apply { time = date }
-    
-    return if (now.get(Calendar.DATE) == time.get(Calendar.DATE)) {
+    val isSameDay = now.get(Calendar.YEAR) == time.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == time.get(Calendar.DAY_OF_YEAR)
+
+    return if (isSameDay) {
         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(date)
     } else {
         SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(date)

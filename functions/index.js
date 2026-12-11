@@ -1,62 +1,61 @@
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 const nodemailer = require("nodemailer");
-const axios = require("axios");
 
 admin.initializeApp();
 
+const VALID_CLINIC_ROLES = new Set(["ADMIN", "DENTIST", "STAFF", "RECEPTIONIST"]);
+
 /**
- * Cloud Function to send SMS via Semaphore API.
- * Triggered via HTTPS Callable from the Android app.
- *
- * Required Environment Variables:
- * semaphore.apikey="your-semaphore-api-key"
+ * Verify that the caller is an authenticated and active clinic staff/admin account.
  */
-exports.sendSms = functions.https.onCall(async (data, context) => {
-    if (!context.auth) {
+async function requireActiveClinicUser(context) {
+    if (!context.auth || !context.auth.uid) {
         throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
     }
-
-    const { number, message, senderName } = data;
-    const apiKey = functions.config().semaphore.apikey;
-
-    if (!apiKey) {
-        throw new functions.https.HttpsError("failed-precondition", "Semaphore API key not configured.");
+    const userSnap = await admin.firestore().collection("users").doc(context.auth.uid).get();
+    if (!userSnap.exists) {
+        throw new functions.https.HttpsError("permission-denied", "Clinic user profile not found.");
     }
-
-    try {
-        const response = await axios.post("https://api.semaphore.co/api/v4/messages", {
-            apikey: apiKey,
-            number: number,
-            message: message,
-            sendername: senderName || undefined
-        });
-        return response.data;
-    } catch (error) {
-        console.error("SMS Error:", error.response ? error.response.data : error.message);
-        throw new functions.https.HttpsError("internal", "Failed to send SMS.");
+    const userData = userSnap.data() || {};
+    if (userData.isActive !== true) {
+        throw new functions.https.HttpsError("permission-denied", "This clinic account has been deactivated.");
     }
-});
+    if (!VALID_CLINIC_ROLES.has(userData.role)) {
+        throw new functions.https.HttpsError("permission-denied", "Authorized clinic role required.");
+    }
+    return userData;
+}
+
+function createMailTransporter() {
+    const emailConfig = (functions.config && functions.config().email) || {};
+    if (!emailConfig.user || !emailConfig.pass) {
+        throw new functions.https.HttpsError("failed-precondition", "Email credentials are not configured.");
+    }
+    return {
+        emailConfig,
+        transporter: nodemailer.createTransport({
+            service: emailConfig.service || undefined,
+            host: emailConfig.host || "smtp.gmail.com",
+            port: 465,
+            secure: true,
+            auth: { user: emailConfig.user, pass: emailConfig.pass },
+        }),
+    };
+}
 
 /**
  * Cloud Function to send payment confirmation emails.
  */
 exports.sendPaymentEmail = functions.https.onCall(async (data, context) => {
-    // ... existing implementation remains mostly the same, but let's keep it consistent
-    if (!context.auth) {
-        throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+    await requireActiveClinicUser(context);
+
+    const { recipientEmail, patientName, treatmentName, paymentAmount, totalPaid, remainingBalance, paymentMethod, date } = data || {};
+    if (!recipientEmail) {
+        throw new functions.https.HttpsError("invalid-argument", "Recipient email is required.");
     }
 
-    const { recipientEmail, patientName, treatmentName, paymentAmount, totalPaid, remainingBalance, paymentMethod, date } = data;
-
-    const emailConfig = functions.config().email;
-    const transporter = nodemailer.createTransport({
-        service: emailConfig.service || undefined,
-        host: emailConfig.host || "smtp.gmail.com",
-        port: 465,
-        secure: true,
-        auth: { user: emailConfig.user, pass: emailConfig.pass },
-    });
+    const { emailConfig, transporter } = createMailTransporter();
 
     const mailOptions = {
         from: `"Avenido Dental Clinic" <${emailConfig.user}>`,
@@ -69,7 +68,7 @@ exports.sendPaymentEmail = functions.https.onCall(async (data, context) => {
         await transporter.sendMail(mailOptions);
         return { success: true };
     } catch (error) {
-        console.error("Email Error:", error);
+        console.error("Email Error:", error.message);
         throw new functions.https.HttpsError("internal", "Failed to send email.");
     }
 });
@@ -78,33 +77,28 @@ exports.sendPaymentEmail = functions.https.onCall(async (data, context) => {
  * Cloud Function to send welcome emails.
  */
 exports.sendWelcomeEmail = functions.https.onCall(async (data, context) => {
-    if (!context.auth) {
-        throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+    await requireActiveClinicUser(context);
+
+    const { recipientEmail, patientName, clinicName, clinicAddress, clinicContact } = data || {};
+    if (!recipientEmail) {
+        throw new functions.https.HttpsError("invalid-argument", "Recipient email is required.");
     }
 
-    const { recipientEmail, patientName, clinicName, clinicAddress, clinicContact } = data;
+    const { emailConfig, transporter } = createMailTransporter();
 
-    const emailConfig = functions.config().email;
-    const transporter = nodemailer.createTransport({
-        service: emailConfig.service || undefined,
-        host: emailConfig.host || "smtp.gmail.com",
-        port: 465,
-        secure: true,
-        auth: { user: emailConfig.user, pass: emailConfig.pass },
-    });
-
+    const safeClinicName = clinicName || "Avenido Dental Clinic";
     const mailOptions = {
-        from: `"${clinicName}" <${emailConfig.user}>`,
+        from: `"${safeClinicName}" <${emailConfig.user}>`,
         to: recipientEmail,
-        subject: `Welcome to ${clinicName}!`,
-        text: `Dear ${patientName},\n\nWelcome to ${clinicName}!\n\nThank you for choosing our clinic. We are happy to have you as one of our patients.\n\nIf you have any questions, concerns, or would like to schedule a visit, please feel free to contact us.\n\nClinic: ${clinicName}\nAddress: ${clinicAddress}\nContact: ${clinicContact}\n\nWe look forward to taking care of your smile!\n\nBest regards,\n${clinicName}`,
+        subject: `Welcome to ${safeClinicName}!`,
+        text: `Dear ${patientName},\n\nWelcome to ${safeClinicName}!\n\nThank you for choosing our clinic. We are happy to have you as one of our patients.\n\nIf you have any questions, concerns, or would like to schedule a visit, please feel free to contact us.\n\nClinic: ${safeClinicName}\nAddress: ${clinicAddress}\nContact: ${clinicContact}\n\nWe look forward to taking care of your smile!\n\nBest regards,\n${safeClinicName}`,
     };
 
     try {
         await transporter.sendMail(mailOptions);
         return { success: true };
     } catch (error) {
-        console.error("Welcome Email Error:", error);
+        console.error("Welcome Email Error:", error.message);
         throw new functions.https.HttpsError("internal", "Failed to send welcome email.");
     }
 });

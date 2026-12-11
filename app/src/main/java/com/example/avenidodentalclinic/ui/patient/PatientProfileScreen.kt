@@ -8,13 +8,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Message
@@ -30,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -38,15 +37,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.example.avenidodentalclinic.domain.model.*
 import com.example.avenidodentalclinic.ui.billing.RecordPaymentDialog
-import com.example.avenidodentalclinic.ui.theme.PastelBlue
-import com.example.avenidodentalclinic.ui.theme.PastelOrange
-import com.example.avenidodentalclinic.ui.theme.Primary
+import com.example.avenidodentalclinic.ui.theme.StatusPaidGreen
+import com.example.avenidodentalclinic.ui.theme.StatusPartialAmber
 import com.example.avenidodentalclinic.util.Resource
+import com.example.avenidodentalclinic.util.ValidationUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,21 +56,34 @@ fun PatientProfileScreen(
     viewModel: PatientProfileViewModel = hiltViewModel()
 ) {
     val patient by viewModel.patient.collectAsState()
+    val isLoadingPatient by viewModel.isLoadingPatient.collectAsState()
+    val patientDeleted by viewModel.patientDeleted.collectAsState()
     val invoices by viewModel.invoices.collectAsState()
     val payments by viewModel.payments.collectAsState()
     val treatmentRecords by viewModel.treatmentRecords.collectAsState()
     val files by viewModel.files.collectAsState()
+    val fdiTeeth by viewModel.fdiTeeth.collectAsState()
+    val dentitionMode by viewModel.dentitionMode.collectAsState()
     val operationState by viewModel.operationState.collectAsState()
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showDeleteFileDialog by remember { mutableStateOf<PatientFile?>(null) }
+    var recordToEdit by remember { mutableStateOf<TreatmentRecord?>(null) }
+    var recordToDelete by remember { mutableStateOf<TreatmentRecord?>(null) }
     var showPaymentDialog by remember { mutableStateOf<Invoice?>(null) }
     var previewFile by remember { mutableStateOf<PatientFile?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Info", "Treatments", "Billing", "Files")
-    
+    val tabs = listOf("Info", "Dental Chart", "Treatments", "Billing", "Files")
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colorScheme = MaterialTheme.colorScheme
+
+    LaunchedEffect(patientDeleted) {
+        if (patientDeleted) {
+            onBack()
+        }
+    }
 
     val onCallPatient = { phoneNumber: String ->
         if (phoneNumber.isNotBlank()) {
@@ -111,15 +121,15 @@ fun PatientProfileScreen(
         uri?.let {
             scope.launch {
                 try {
-                    val inputStream = context.contentResolver.openInputStream(it)
-                    val bytes = inputStream?.readBytes()
+                    val bytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(it)?.use { stream -> stream.readBytes() }
+                    }
                     if (bytes != null) {
-                        val fileName = "image_${System.currentTimeMillis()}.jpg"
+                        val fileName = "dental_image_${System.currentTimeMillis()}.jpg"
                         viewModel.uploadFile(fileName, bytes)
                     }
-                    inputStream?.close()
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Error reading file: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -128,171 +138,237 @@ fun PatientProfileScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Patient Profile", fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        patient?.fullName?.ifBlank { "Patient Profile" } ?: "Patient Profile",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colorScheme.background),
                 actions = {
-                    IconButton(onClick = { onCallPatient(patient?.contactNumber ?: "") }) {
-                        Icon(Icons.Default.Phone, contentDescription = "Call")
-                    }
-                    IconButton(onClick = { onTextPatient(patient?.contactNumber ?: "") }) {
-                        Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "Text")
-                    }
-                    IconButton(onClick = { onEditPatient(patient?.id ?: "") }) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit")
-                    }
-                    IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                    if (patient != null) {
+                        IconButton(onClick = { onCallPatient(patient?.contactNumber ?: "") }) {
+                            Icon(Icons.Default.Phone, contentDescription = "Call")
+                        }
+                        IconButton(onClick = { onTextPatient(patient?.contactNumber ?: "") }) {
+                            Icon(Icons.AutoMirrored.Filled.Message, contentDescription = "Text")
+                        }
+                        IconButton(onClick = { onEditPatient(patient!!.id) }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit")
+                        }
+                        if (RolePermissions.canDeletePatient(currentUser)) {
+                            IconButton(onClick = { showDeleteDialog = true }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = colorScheme.error)
+                            }
+                        }
                     }
                 }
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = colorScheme.background
     ) { innerPadding ->
-        if (patient == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Patient not found", style = MaterialTheme.typography.bodyLarge)
-            }
-        } else {
-            Column(modifier = Modifier.padding(innerPadding)) {
-                ScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = Primary,
-                    edgePadding = 16.dp,
-                    divider = {}
+        when {
+            isLoadingPatient -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    contentAlignment = Alignment.Center
                 ) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            text = { Text(title) }
+                    CircularProgressIndicator()
+                }
+            }
+            patient == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Default.PersonOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp),
+                            tint = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                         )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Patient record not found", style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp)
-                ) {
-                    when (selectedTab) {
-                        0 -> { // Info
-                            item { PatientInfoSection(patient!!) }
+            }
+            else -> {
+                val activePatient = patient!!
+                Column(modifier = Modifier.padding(innerPadding)) {
+                    SecondaryScrollableTabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = colorScheme.surface,
+                        edgePadding = 16.dp
+                    ) {
+                        tabs.forEachIndexed { index, title ->
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = { selectedTab = index },
+                                text = { Text(title, fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium) }
+                            )
                         }
-                        1 -> { // Treatments
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SectionHeader("Treatments")
-                                    Button(
-                                        onClick = { onAddTreatment(patient!!.id) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Add Treatment", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp)
+                    ) {
+                        when (selectedTab) {
+                            0 -> { // Info
+                                item { PatientInfoSection(activePatient) }
                             }
-                            if (treatmentRecords.isEmpty()) {
-                                item { EmptyState("No treatments recorded") }
-                            } else {
-                                items(treatmentRecords) { record ->
-                                    TreatmentRecordItem(
-                                        record = record,
-                                        onEdit = { /* TODO */ },
-                                        onDelete = { viewModel.deleteTreatmentRecord(record.id) }
+                            1 -> { // Dental Chart
+                                item {
+                                    DentalChartSection(
+                                        fdiTeeth = fdiTeeth,
+                                        dentitionMode = dentitionMode,
+                                        onSelectDentitionMode = { mode ->
+                                            viewModel.selectDentitionMode(mode)
+                                        },
+                                        onSaveTeeth = { updates ->
+                                            viewModel.updateFdiTeeth(updates, dentitionMode)
+                                        },
+                                        onMarkUnchartedSound = {
+                                            viewModel.markUnchartedSound(dentitionMode)
+                                        },
+                                        readOnly = !RolePermissions.canEditDentalChart(currentUser)
                                     )
                                 }
                             }
-                        }
-                        2 -> { // Billing
-                            item { 
-                                BillingSummarySection(
-                                    patient = patient!!, 
-                                    invoices = invoices, 
-                                    onAddCharge = { onAddCharge(patient!!.id) },
-                                    onReceivePayment = { 
-                                        val unpaidInvoice = invoices.find { it.balance > 0 }
-                                        if (unpaidInvoice != null) {
-                                            showPaymentDialog = unpaidInvoice
-                                        }
-                                    }
-                                ) 
-                            }
-                            
-                            item { SectionHeader("Charges") }
-                            if (invoices.isEmpty()) {
-                                item { EmptyState("No charges recorded") }
-                            } else {
-                                items(invoices) { invoice ->
-                                    InvoiceItem(invoice)
-                                }
-                            }
-
-                            item { SectionHeader("Payment History") }
-                            if (payments.isEmpty()) {
-                                item { EmptyState("No payment history") }
-                            } else {
-                                items(payments) { payment ->
-                                    PaymentHistoryItem(payment)
-                                }
-                            }
-                        }
-                        3 -> { // Files
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SectionHeader("Files")
-                                    Button(
-                                        onClick = { imagePicker.launch("image/*") },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        enabled = operationState !is Resource.Loading
-                                    ) {
-                                        if (operationState is Resource.Loading) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                                        } else {
-                                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        }
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Upload", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                            }
-                            if (files.isEmpty()) {
-                                item { EmptyState("No files uploaded") }
-                            } else {
-                                // Group images in rows of 2 for a grid-like feel in LazyColumn
-                                val chunks = files.chunked(2)
-                                items(chunks) { rowFiles ->
+                            2 -> { // Treatments
+                                item {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        rowFiles.forEach { file ->
-                                            FileCard(
-                                                file = file,
-                                                onDelete = { showDeleteFileDialog = file },
-                                                onClick = { previewFile = file },
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                        SectionHeader("Treatment History")
+                                        if (RolePermissions.canManageTreatmentRecords(currentUser)) {
+                                            Button(
+                                                onClick = { onAddTreatment(activePatient.id) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Add Record", style = MaterialTheme.typography.labelMedium)
+                                            }
                                         }
-                                        if (rowFiles.size == 1) {
-                                            Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                                if (treatmentRecords.isEmpty()) {
+                                    item { EmptyState("No treatments recorded yet.") }
+                                } else {
+                                    items(treatmentRecords, key = { it.id }) { record ->
+                                        TreatmentRecordItem(
+                                            record = record,
+                                            canEdit = RolePermissions.canManageTreatmentRecords(currentUser),
+                                            canDelete = RolePermissions.canDeleteTreatmentRecord(currentUser) && record.amountPaid <= 0.0,
+                                            onEdit = { recordToEdit = record },
+                                            onDelete = { recordToDelete = record }
+                                        )
+                                    }
+                                }
+                            }
+                            3 -> { // Billing
+                                item {
+                                    BillingSummarySection(
+                                        patient = activePatient,
+                                        invoices = invoices,
+                                        onAddCharge = { onAddCharge(activePatient.id) },
+                                        onReceivePayment = {
+                                            val unpaidInvoice = invoices.firstOrNull { it.balance > 0.0 }
+                                            if (unpaidInvoice != null) {
+                                                showPaymentDialog = unpaidInvoice
+                                            } else {
+                                                Toast.makeText(context, "No unpaid invoices remaining.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    )
+                                }
+
+                                item { SectionHeader("Charges & Invoices") }
+                                if (invoices.isEmpty()) {
+                                    item { EmptyState("No charges recorded.") }
+                                } else {
+                                    items(invoices, key = { it.id }) { invoice ->
+                                        InvoiceItem(
+                                            invoice = invoice,
+                                            onPayClick = if (invoice.balance > 0.0) {
+                                                { showPaymentDialog = invoice }
+                                            } else null
+                                        )
+                                    }
+                                }
+
+                                item { SectionHeader("Payment History") }
+                                if (payments.isEmpty()) {
+                                    item { EmptyState("No payments recorded yet.") }
+                                } else {
+                                    items(payments, key = { it.id }) { payment ->
+                                        PaymentHistoryItem(payment)
+                                    }
+                                }
+                            }
+                            4 -> { // Files
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        SectionHeader("Patient Files & X-Rays")
+                                        Button(
+                                            onClick = { imagePicker.launch("image/*") },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            enabled = operationState !is Resource.Loading
+                                        ) {
+                                            if (operationState is Resource.Loading) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    color = colorScheme.onPrimary,
+                                                    strokeWidth = 2.dp
+                                                )
+                                            } else {
+                                                Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Upload", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                                if (files.isEmpty()) {
+                                    item { EmptyState("No files uploaded yet.") }
+                                } else {
+                                    val chunks = files.chunked(2)
+                                    items(chunks) { rowFiles ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            rowFiles.forEach { file ->
+                                                FileCard(
+                                                    file = file,
+                                                    onDelete = { showDeleteFileDialog = file },
+                                                    onClick = { previewFile = file },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (rowFiles.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
@@ -307,7 +383,7 @@ fun PatientProfileScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete Patient") },
+            title = { Text("Delete Patient", fontWeight = FontWeight.Bold) },
             text = { Text("Are you sure you want to delete this patient record? This action cannot be undone.") },
             confirmButton = {
                 TextButton(
@@ -315,56 +391,81 @@ fun PatientProfileScreen(
                         viewModel.deletePatient()
                         showDeleteDialog = false
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Delete")
-                }
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.error)
+                ) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
             }
         )
     }
 
-    if (showDeleteFileDialog != null) {
+    recordToDelete?.let { record ->
         AlertDialog(
-            onDismissRequest = { showDeleteFileDialog = null },
-            title = { Text("Delete File") },
-            text = { Text("Are you sure you want to delete '${showDeleteFileDialog!!.fileName}'? This action cannot be undone.") },
+            onDismissRequest = { recordToDelete = null },
+            title = { Text("Delete Treatment Record?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Delete '${record.treatmentName}' (${record.date})? Any unpaid balance on its linked invoice will also be removed.")
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteFile(showDeleteFileDialog!!.id, showDeleteFileDialog!!.fileUrl)
-                        showDeleteFileDialog = null
+                        viewModel.deleteTreatmentRecord(record)
+                        recordToDelete = null
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Delete")
-                }
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.error)
+                ) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteFileDialog = null }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { recordToDelete = null }) { Text("Cancel") }
             }
         )
     }
-    
-    if (previewFile != null) {
+
+    recordToEdit?.let { record ->
+        EditTreatmentRecordDialog(
+            record = record,
+            onDismiss = { recordToEdit = null },
+            onSave = { updated ->
+                viewModel.updateTreatmentRecord(updated)
+                recordToEdit = null
+            }
+        )
+    }
+
+    showDeleteFileDialog?.let { file ->
+        AlertDialog(
+            onDismissRequest = { showDeleteFileDialog = null },
+            title = { Text("Delete File", fontWeight = FontWeight.Bold) },
+            text = { Text("Are you sure you want to delete '${file.fileName}'? This action cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteFile(file.id, file.fileUrl)
+                        showDeleteFileDialog = null
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.error)
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteFileDialog = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    previewFile?.let { file ->
         FilePreviewDialog(
-            file = previewFile!!,
+            file = file,
             onDismiss = { previewFile = null }
         )
     }
 
-    if (showPaymentDialog != null) {
+    showPaymentDialog?.let { invoice ->
         RecordPaymentDialog(
-            invoice = showPaymentDialog!!,
-            recordedBy = currentUser?.name ?: "Unknown",
+            invoice = invoice,
+            recordedBy = currentUser?.name?.ifBlank { currentUser.email } ?: "Staff",
             operationState = operationState,
-            onDismiss = { 
+            onDismiss = {
                 showPaymentDialog = null
                 viewModel.resetOperationState()
             },
@@ -376,57 +477,169 @@ fun PatientProfileScreen(
 
     LaunchedEffect(operationState) {
         if (operationState is Resource.Success) {
-            if (patient == null) {
-                onBack()
-            } else {
-                Toast.makeText(context, "Operation successful", Toast.LENGTH_SHORT).show()
+            // Keep payment dialog open so receipt can show; otherwise toast & reset immediately
+            if (showPaymentDialog == null) {
+                Toast.makeText(context, operationState.message ?: "Operation successful", Toast.LENGTH_SHORT).show()
                 viewModel.resetOperationState()
+            } else if (operationState.message?.contains("but ") == true) {
+                Toast.makeText(context, operationState.message, Toast.LENGTH_LONG).show()
             }
         } else if (operationState is Resource.Error) {
             Toast.makeText(context, (operationState as Resource.Error).message ?: "Error occurred", Toast.LENGTH_SHORT).show()
-            viewModel.resetOperationState()
+            if (showPaymentDialog == null) {
+                viewModel.resetOperationState()
+            }
         }
     }
 }
 
 @Composable
+private fun EditTreatmentRecordDialog(
+    record: TreatmentRecord,
+    onDismiss: () -> Unit,
+    onSave: (TreatmentRecord) -> Unit
+) {
+    var toothNumber by remember(record) { mutableStateOf(record.toothNumber?.toString() ?: "") }
+    var dentistName by remember(record) { mutableStateOf(record.dentistName) }
+    var diagnosis by remember(record) { mutableStateOf(record.diagnosis) }
+    var notes by remember(record) { mutableStateOf(record.notes) }
+
+    val toothInt = toothNumber.toIntOrNull()
+    val toothError = toothNumber.isNotBlank() && (toothInt == null || !com.example.avenidodentalclinic.util.DentalChartMapper.isValidFdiNumber(toothInt))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit ${record.treatmentName}", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = toothNumber,
+                    onValueChange = { toothNumber = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Tooth Number (FDI, e.g. 36)") },
+                    isError = toothError,
+                    supportingText = if (toothError) { { Text("Enter a valid FDI tooth number (11–48, 51–85)") } } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = dentistName,
+                    onValueChange = { dentistName = it },
+                    label = { Text("Attending Dentist") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = diagnosis,
+                    onValueChange = { diagnosis = it },
+                    label = { Text("Diagnosis") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Clinical Notes") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        record.copy(
+                            toothNumber = toothInt,
+                            dentistName = dentistName.trim(),
+                            diagnosis = diagnosis.trim(),
+                            notes = notes.trim()
+                        )
+                    )
+                },
+                enabled = !toothError
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
 fun PatientInfoSection(patient: Patient) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Column(modifier = Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(text = patient.fullName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            
-            InfoItem(Icons.Default.Person, "Age", "${patient.age ?: "N/A"}")
-            InfoItem(Icons.Default.Wc, "Gender", patient.gender)
-            InfoItem(Icons.Default.Phone, "Phone", patient.contactNumber)
+        Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = patient.fullName,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = colorScheme.onSurface
+            )
+
+            if (patient.dateOfBirth.isNotBlank()) {
+                InfoItem(Icons.Default.Cake, "Date of Birth", "${patient.dateOfBirth} (Age: ${patient.age ?: "N/A"})")
+            } else {
+                InfoItem(Icons.Default.Person, "Age", "${patient.age ?: "N/A"}")
+            }
+            InfoItem(Icons.Default.Wc, "Gender", patient.gender.ifBlank { "Unspecified" })
+            InfoItem(Icons.Default.Phone, "Phone", patient.contactNumber.ifBlank { "Not provided" })
             if (patient.email.isNotBlank()) {
                 InfoItem(Icons.Default.Email, "Email", patient.email)
             }
-            InfoItem(Icons.Default.LocationOn, "Address", patient.address)
-            
+            InfoItem(Icons.Default.LocationOn, "Address", patient.address.ifBlank { "Not provided" })
+            if (patient.emergencyContact.isNotBlank()) {
+                InfoItem(Icons.Default.ContactEmergency, "Emergency Contact", patient.emergencyContact)
+            }
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            
-            Text("Medical History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(patient.medicalHistory.ifBlank { "None reported" }, style = MaterialTheme.typography.bodyMedium, color = Color.DarkGray)
-            
-            Text("Allergies", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Text(patient.allergies.ifBlank { "None reported" }, style = MaterialTheme.typography.bodyMedium, color = Color.DarkGray)
+
+            Text("Medical History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+            Text(
+                patient.medicalHistory.ifBlank { "None reported" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurfaceVariant
+            )
+
+            Text("Allergies", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+            Text(
+                patient.allergies.ifBlank { "None reported" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (patient.allergies.isNotBlank()) colorScheme.error else colorScheme.onSurfaceVariant
+            )
+
+            if (patient.currentMedications.isNotBlank()) {
+                Text("Current Medications", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                Text(patient.currentMedications, style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
+            }
+
+            if (patient.dentalHistory.isNotBlank()) {
+                Text("Dental History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                Text(patient.dentalHistory, style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
+            }
+
+            if (patient.notes.isNotBlank()) {
+                Text("General Notes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                Text(patient.notes, style = MaterialTheme.typography.bodyMedium, color = colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
 
 @Composable
 fun InfoItem(icon: ImageVector, label: String, value: String) {
+    val colorScheme = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = Primary, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(12.dp))
         Column {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
         }
     }
 }
@@ -438,49 +651,78 @@ fun BillingSummarySection(
     onAddCharge: () -> Unit,
     onReceivePayment: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val totalCharges = invoices.sumOf { it.total }
     val totalPaid = invoices.sumOf { it.amountPaid }
-    
+    val remainingBalance = invoices.sumOf { it.balance }.takeIf { invoices.isNotEmpty() } ?: patient.outstandingBalance
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Primary),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.primary),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
     ) {
-        Column(modifier = Modifier.padding(24.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Billing Overview", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = onAddCharge, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+        Column(modifier = Modifier.padding(22.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Billing Overview",
+                    color = colorScheme.onPrimary.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.labelMedium
+                )
+                TextButton(
+                    onClick = onAddCharge,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.onPrimary)
+                ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add Charge", style = MaterialTheme.typography.labelSmall)
+                    Text("Add Charge", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
                 Column {
-                    Text("Remaining Balance", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
-                    Text("₱${String.format(Locale.getDefault(), "%.2f", patient.outstandingBalance)}", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Remaining Balance",
+                        color = colorScheme.onPrimary.copy(alpha = 0.9f),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        ValidationUtils.formatCurrency(remainingBalance),
+                        color = colorScheme.onPrimary,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 Button(
                     onClick = onReceivePayment,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Primary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = colorScheme.primary
+                    ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("Receive Payment", fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.2f))
-            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = colorScheme.onPrimary.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(14.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Total Charges", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
-                    Text("₱${String.format(Locale.getDefault(), "%.2f", totalCharges)}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Total Charges", color = colorScheme.onPrimary.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
+                    Text(ValidationUtils.formatCurrency(totalCharges), color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Total Paid", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
-                    Text("₱${String.format(Locale.getDefault(), "%.2f", totalPaid)}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Total Paid", color = colorScheme.onPrimary.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
+                    Text(ValidationUtils.formatCurrency(totalPaid), color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -489,29 +731,45 @@ fun BillingSummarySection(
 
 @Composable
 fun PaymentHistoryItem(payment: Payment) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(40.dp).background(PastelBlue.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = Primary)
+                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = colorScheme.primary)
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("₱${String.format(Locale.getDefault(), "%.2f", payment.paymentAmount)}", fontWeight = FontWeight.Bold)
-                Text("${payment.paymentMethod} | ${payment.treatmentName}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                Text(
+                    ValidationUtils.formatCurrency(payment.paymentAmount),
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onSurface
+                )
+                Text(
+                    "${payment.paymentMethod} • ${payment.treatmentName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
                 if (payment.referenceNumber.isNotBlank()) {
-                    Text("Ref: ${payment.referenceNumber}", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    Text(
+                        "Ref: ${payment.referenceNumber}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(payment.paymentDate, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                Text(payment.paymentTime, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                Text(payment.paymentDate, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                Text(payment.paymentTime, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -524,20 +782,22 @@ fun FileCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(120.dp)
-                    .background(PastelBlue.copy(alpha = 0.2f))
+                    .background(colorScheme.primaryContainer.copy(alpha = 0.35f))
             ) {
                 if (file.fileUrl.isNotBlank()) {
                     AsyncImage(
@@ -551,34 +811,35 @@ fun FileCard(
                         Icons.Default.Image,
                         contentDescription = null,
                         modifier = Modifier.align(Alignment.Center).size(48.dp),
-                        tint = Primary.copy(alpha = 0.5f)
+                        tint = colorScheme.primary.copy(alpha = 0.5f)
                     )
                 }
-                
+
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(32.dp)
-                        .background(Color.White.copy(alpha = 0.7f), CircleShape)
+                        .padding(6.dp)
+                        .size(30.dp)
+                        .background(colorScheme.surface.copy(alpha = 0.85f), CircleShape)
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = colorScheme.error, modifier = Modifier.size(16.dp))
                 }
             }
-            
+
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
                     text = file.fileName,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = file.uploadDate,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -597,7 +858,7 @@ fun FilePreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.9f))
+                .background(Color.Black.copy(alpha = 0.92f))
                 .clickable { onDismiss() }
         ) {
             AsyncImage(
@@ -609,7 +870,7 @@ fun FilePreviewDialog(
                     .padding(16.dp),
                 contentScale = ContentScale.Fit
             )
-            
+
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -619,7 +880,7 @@ fun FilePreviewDialog(
                 Text(file.fileName, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(file.uploadDate, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
             }
-            
+
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
@@ -634,58 +895,105 @@ fun FilePreviewDialog(
 
 @Composable
 fun EmptyState(message: String) {
-    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(message, color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            message,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium
+        )
     }
 }
 
 @Composable
-fun TreatmentRecordItem(record: TreatmentRecord, onEdit: () -> Unit, onDelete: () -> Unit) {
+fun TreatmentRecordItem(
+    record: TreatmentRecord,
+    canEdit: Boolean = true,
+    canDelete: Boolean = true,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(record.treatmentName, fontWeight = FontWeight.Bold, color = Primary, style = MaterialTheme.typography.titleMedium)
-                Text(record.date, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-            }
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(modifier = Modifier.weight(1f)) {
-                    DetailText("Original Price", "₱${String.format(Locale.getDefault(), "%.2f", record.originalPrice)}")
-                    DetailText("Discount", "₱${String.format(Locale.getDefault(), "%.2f", record.discount)}")
+                    Text(
+                        record.treatmentName,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.primary,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    val meta = buildList {
+                        record.toothNumber?.let { add("Tooth #$it") }
+                        if (record.dentistName.isNotBlank()) add("Dr. ${record.dentistName.removePrefix("Dr. ").trim()}")
+                    }.joinToString(" • ")
+                    if (meta.isNotBlank()) {
+                        Text(meta, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    DetailText("Amount Paid", "₱${String.format(Locale.getDefault(), "%.2f", record.amountPaid)}")
-                    DetailText("Balance", "₱${String.format(Locale.getDefault(), "%.2f", record.balance)}", color = if (record.balance > 0) MaterialTheme.colorScheme.error else Color.Gray)
+                Text(record.date, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DetailText("Original Price", ValidationUtils.formatCurrency(record.originalPrice))
+                    DetailText("Discount", ValidationUtils.formatCurrency(record.discount))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DetailText("Amount Paid", ValidationUtils.formatCurrency(record.amountPaid))
+                    DetailText(
+                        "Balance",
+                        ValidationUtils.formatCurrency(record.balance),
+                        color = if (record.balance > 0) colorScheme.error else colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = record.status,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = when(record.status) {
-                        "Paid" -> MaterialTheme.colorScheme.primary
-                        "Partially Paid" -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.error
-                    }
-                )
-                
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val statusColor = when (record.status) {
+                    "Paid" -> StatusPaidGreen
+                    "Partially Paid" -> StatusPartialAmber
+                    else -> colorScheme.error
+                }
+                Surface(
+                    color = statusColor.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = record.status,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor
+                    )
+                }
+
                 Row {
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(20.dp), tint = Primary)
+                    if (canEdit) {
+                        IconButton(onClick = onEdit) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(20.dp), tint = colorScheme.primary)
+                        }
                     }
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                    if (canDelete) {
+                        IconButton(onClick = onDelete) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", modifier = Modifier.size(20.dp), tint = colorScheme.error)
+                        }
                     }
                 }
             }
@@ -693,10 +1001,10 @@ fun TreatmentRecordItem(record: TreatmentRecord, onEdit: () -> Unit, onDelete: (
             if (record.diagnosis.isNotBlank() || record.notes.isNotBlank()) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 if (record.diagnosis.isNotBlank()) {
-                    Text("Diagnosis: ${record.diagnosis}", style = MaterialTheme.typography.bodySmall)
+                    Text("Diagnosis: ${record.diagnosis}", style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurface)
                 }
                 if (record.notes.isNotBlank()) {
-                    Text("Notes: ${record.notes}", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    Text("Notes: ${record.notes}", style = MaterialTheme.typography.bodySmall, color = colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -704,47 +1012,70 @@ fun TreatmentRecordItem(record: TreatmentRecord, onEdit: () -> Unit, onDelete: (
 }
 
 @Composable
-fun InvoiceItem(invoice: Invoice) {
+fun InvoiceItem(
+    invoice: Invoice,
+    onPayClick: (() -> Unit)? = null
+) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White)
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
-                modifier = Modifier.size(40.dp).background(PastelOrange.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Receipt, contentDescription = null, tint = Color(0xFFE65100))
+                Icon(Icons.Default.Receipt, contentDescription = null, tint = colorScheme.primary)
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(invoice.treatmentName, fontWeight = FontWeight.Bold)
-                Text("Total: ₱${String.format(Locale.getDefault(), "%.2f", invoice.total)} | Bal: ₱${String.format(Locale.getDefault(), "%.2f", invoice.balance)}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                Text(invoice.treatmentName, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)
+                Text(
+                    "Total: ${ValidationUtils.formatCurrency(invoice.total)} • Bal: ${ValidationUtils.formatCurrency(invoice.balance)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+                Text(invoice.date, style = MaterialTheme.typography.labelSmall, color = colorScheme.onSurfaceVariant)
             }
-            Text(
-                text = when(invoice.status) {
-                    "PAID" -> "Paid"
-                    "PARTIALLY_PAID" -> "Partial"
-                    else -> "Unpaid"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = when(invoice.status) {
-                    "PAID" -> MaterialTheme.colorScheme.primary
-                    "PARTIALLY_PAID" -> MaterialTheme.colorScheme.secondary
-                    else -> MaterialTheme.colorScheme.error
-                },
-                fontWeight = FontWeight.Bold
-            )
+            if (onPayClick != null) {
+                FilledTonalButton(
+                    onClick = onPayClick,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Pay", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Surface(
+                    color = StatusPaidGreen.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "Paid",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StatusPaidGreen,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-fun DetailText(label: String, value: String, color: Color = Color.Unspecified) {
+fun DetailText(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurface) {
     Column {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = color)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 
@@ -754,6 +1085,7 @@ fun SectionHeader(title: String) {
         text = title,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 8.dp)
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.padding(top = 4.dp)
     )
 }

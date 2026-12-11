@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -29,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.example.avenidodentalclinic.util.Resource
-import kotlinx.coroutines.launch
+import com.example.avenidodentalclinic.util.ValidationUtils
 
 @Composable
 fun LoginScreen(
@@ -37,22 +39,39 @@ fun LoginScreen(
     onNavigateToRegister: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel()
 ) {
+    val rememberedEmail by viewModel.rememberedEmail.collectAsState()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var rememberMe by remember { mutableStateOf(false) }
-    
+    var initializedRemembered by remember { mutableStateOf(false) }
+
+    var showForgotDialog by remember { mutableStateOf(false) }
+    var resetEmail by remember { mutableStateOf("") }
+
     val authState by viewModel.authState.collectAsState()
+    val resetPasswordState by viewModel.resetPasswordState.collectAsState()
     val clinicName by viewModel.clinicName.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    LaunchedEffect(rememberedEmail) {
+        if (!initializedRemembered && rememberedEmail.isNotBlank()) {
+            email = rememberedEmail
+            rememberMe = true
+            initializedRemembered = true
+        }
+    }
 
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { visible = true }
 
+    val emailError = email.isNotEmpty() && !ValidationUtils.isValidEmail(email)
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = Color.Transparent
+        containerColor = colorScheme.background
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -60,130 +79,123 @@ fun LoginScreen(
                 .background(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFDCE7FF),
-                            Color(0xFFF8F9FD),
-                            Color(0xFFF8F9FD)
+                            colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            colorScheme.background,
+                            colorScheme.background
                         )
                     )
                 )
                 .padding(innerPadding)
         ) {
-            // Subtle abstract wave placeholder (top section)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp)
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFF4F6EF7).copy(alpha = 0.1f), Color.Transparent)
-                        )
-                    )
-            )
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.height(28.dp))
 
                 // Logo Section
                 AnimatedVisibility(
                     visible = visible,
-                    enter = fadeIn(tween(1000)) + scaleIn(tween(1000))
+                    enter = fadeIn(tween(700)) + scaleIn(tween(700))
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(80.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
+                        Surface(
+                            modifier = Modifier.size(80.dp),
+                            shape = CircleShape,
+                            color = colorScheme.surface,
+                            shadowElevation = 4.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MedicalServices,
-                                contentDescription = null,
-                                tint = Color(0xFF4F6EF7),
-                                modifier = Modifier.size(40.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MedicalServices,
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = clinicName,
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = Color(0xFF1A1C1E)
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground,
+                            textAlign = TextAlign.Center
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Dental Clinic Management System",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.Gray
+                            color = colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(48.dp))
+                Spacer(modifier = Modifier.height(36.dp))
 
                 // Welcome Message
                 AnimatedVisibility(
                     visible = visible,
-                    enter = fadeIn(tween(800)) + slideInVertically(tween(800)) { it / 2 }
+                    enter = fadeIn(tween(600)) + slideInVertically(tween(600)) { it / 3 }
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.Start
                     ) {
                         Text(
-                            text = "Welcome Back 👋",
+                            text = "Welcome Back",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Sign in to continue managing your clinic.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color.Gray
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 // Login Card
                 AnimatedVisibility(
                     visible = visible,
-                    enter = fadeIn(tween(1000)) + slideInVertically(tween(1000)) { it / 2 }
+                    enter = fadeIn(tween(800)) + slideInVertically(tween(800)) { it / 3 }
                 ) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(28.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            // Email Field
                             OutlinedTextField(
                                 value = email,
                                 onValueChange = { email = it },
                                 label = { Text("Email Address") },
                                 leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                                isError = emailError,
+                                supportingText = if (emailError) {
+                                    { Text("Enter a valid email address") }
+                                } else null,
+                                singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF4F6EF7),
-                                    unfocusedBorderColor = Color(0xFFE0E2E4)
-                                ),
+                                shape = RoundedCornerShape(16.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Email,
                                     imeAction = ImeAction.Next
                                 )
                             )
 
-                            // Password Field
                             OutlinedTextField(
                                 value = password,
                                 onValueChange = { password = it },
@@ -193,20 +205,25 @@ fun LoginScreen(
                                     IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                         Icon(
                                             imageVector = if (passwordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                            contentDescription = null
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password"
                                         )
                                     }
                                 },
                                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF4F6EF7),
-                                    unfocusedBorderColor = Color(0xFFE0E2E4)
-                                ),
+                                shape = RoundedCornerShape(16.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Password,
                                     imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        if (email.isNotBlank() && password.isNotBlank()) {
+                                            viewModel.login(email, password, rememberMe)
+                                        }
+                                    }
                                 )
                             )
 
@@ -218,116 +235,168 @@ fun LoginScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(
                                         checked = rememberMe,
-                                        onCheckedChange = { rememberMe = it },
-                                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF4F6EF7))
+                                        onCheckedChange = { rememberMe = it }
                                     )
-                                    Text(text = "Remember Me", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = "Remember Me",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurface
+                                    )
                                 }
-                                TextButton(onClick = { /* TODO */ }) {
+                                TextButton(
+                                    onClick = {
+                                        resetEmail = email
+                                        showForgotDialog = true
+                                    }
+                                ) {
                                     Text(
                                         text = "Forgot Password?",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = Color(0xFF4F6EF7),
+                                        color = colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
 
-                            // Login Button
                             Button(
-                                onClick = { viewModel.login(email, password) },
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    viewModel.login(email, password, rememberMe)
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F6EF7)),
-                                enabled = authState !is Resource.Loading
+                                    .height(54.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                enabled = authState !is Resource.Loading && email.isNotBlank() && password.isNotBlank()
                             ) {
                                 if (authState is Resource.Loading) {
-                                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
+                                    CircularProgressIndicator(
+                                        color = colorScheme.onPrimary,
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.5.dp
+                                    )
                                 } else {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(text = "Sign In", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(text = "Sign In", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                 }
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(32.dp))
-
-                // Social Login Section
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFE0E2E4))
-                        Text(
-                            text = "OR",
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFE0E2E4))
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    OutlinedButton(
-                        onClick = { /* Coming Soon */ },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Gray),
-                        enabled = false
-                    ) {
-                        Text(text = "Google (Coming Soon)")
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.height(28.dp))
 
                 // Footer
-                Row {
-                    Text(text = "Don't have an account? ", color = Color.Gray)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
                     Text(
-                        text = "Register",
-                        color = Color(0xFF4F6EF7),
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clip(CircleShape).background(Color.Transparent).padding(horizontal = 4.dp).let {
-                            // Simple clickable without ripple for clean look or use clickable
-                            // it.clickable { onNavigateToRegister() } 
-                            // Using text button style instead
-                            it
-                        }.let { modifier ->
-                           // Use TextButton for consistency
-                           modifier
-                        }
+                        text = "Don't have an account?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
                     )
-                }
-                TextButton(onClick = onNavigateToRegister) {
-                    Text(text = "Create Account", color = Color(0xFF4F6EF7), fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onNavigateToRegister) {
+                        Text(
+                            text = "Create Account",
+                            color = colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
 
-    LaunchedEffect(authState) {
-        if (authState is Resource.Success && email.isNotEmpty()) {
-            onLoginSuccess()
-        } else if (authState is Resource.Error) {
-            scope.launch {
-                snackbarHostState.showSnackbar((authState as Resource.Error).message ?: "Login failed")
+    if (showForgotDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (resetPasswordState !is Resource.Loading) {
+                    showForgotDialog = false
+                    viewModel.resetPasswordResetState()
+                }
+            },
+            title = { Text("Reset Password", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Enter the email associated with your clinic account and we will send a password reset link.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = resetEmail,
+                        onValueChange = { resetEmail = it },
+                        label = { Text("Email Address") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    )
+                    if (resetPasswordState is Resource.Error) {
+                        Text(
+                            text = (resetPasswordState as Resource.Error).message ?: "Unable to send reset email.",
+                            color = colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.sendPasswordResetEmail(resetEmail) },
+                    enabled = resetPasswordState !is Resource.Loading && resetEmail.isNotBlank()
+                ) {
+                    if (resetPasswordState is Resource.Loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Send Link")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showForgotDialog = false
+                        viewModel.resetPasswordResetState()
+                    },
+                    enabled = resetPasswordState !is Resource.Loading
+                ) {
+                    Text("Cancel")
+                }
             }
+        )
+    }
+
+    LaunchedEffect(authState) {
+        when (authState) {
+            is Resource.Success -> {
+                viewModel.resetAuthState()
+                onLoginSuccess()
+            }
+            is Resource.Error -> {
+                snackbarHostState.showSnackbar((authState as Resource.Error).message ?: "Login failed")
+                viewModel.resetAuthState()
+            }
+            else -> Unit
+        }
+    }
+
+    LaunchedEffect(resetPasswordState) {
+        if (resetPasswordState is Resource.Success) {
+            val msg = resetPasswordState.message ?: "Password reset link sent."
+            showForgotDialog = false
+            viewModel.resetPasswordResetState()
+            snackbarHostState.showSnackbar(msg)
         }
     }
 }

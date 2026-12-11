@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -21,18 +19,6 @@ android {
         versionName = "1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        
-        // Load Semaphore API Key securely from local.properties
-        val props = Properties()
-        val file = rootProject.file("local.properties")
-        if (file.exists()) {
-            file.inputStream().use { props.load(it) }
-        }
-        val semaphoreSender = props.getProperty("semaphore.sender.name") ?: ""
-        val semaphoreApiKey = props.getProperty("semaphore.api.key") ?: ""
-        
-        buildConfigField("String", "SEMAPHORE_SENDER_NAME", "\"$semaphoreSender\"")
-        buildConfigField("String", "SEMAPHORE_API_KEY", "\"$semaphoreApiKey\"")
     }
 
     buildTypes {
@@ -75,11 +61,6 @@ dependencies {
 
     // Image Loading
     implementation(libs.coil.compose)
-
-    // Networking
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.gson)
-    implementation(libs.okhttp.logging)
 
     // Hilt
     implementation(libs.hilt.android)

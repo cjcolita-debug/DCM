@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -18,20 +19,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.example.avenidodentalclinic.BuildConfig
 import com.example.avenidodentalclinic.domain.model.User
 import com.example.avenidodentalclinic.domain.model.UserRole
 import com.example.avenidodentalclinic.ui.theme.ThemeViewModel
 import com.example.avenidodentalclinic.util.Resource
 import kotlinx.coroutines.flow.collectLatest
-
-private val SkyBlue = Color(0xFF2196F3)
-private val LightSkyBlue = Color(0xFFE3F2FD)
-private val TextBlack = Color(0xFF1A1C1E)
-private val TextGray = Color(0xFF757575)
-private val BackgroundLightGray = Color(0xFFF8F9FE)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,29 +36,35 @@ fun SettingsScreen(
     currentUser: User?,
     onSignOut: () -> Unit,
     onManageStaff: (() -> Unit)? = null,
+    onOpenBilling: (() -> Unit)? = null,
+    onOpenReports: (() -> Unit)? = null,
     themeViewModel: ThemeViewModel = hiltViewModel(),
     settingsViewModel: SettingsViewModel = hiltViewModel()
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showEditClinicDialog by remember { mutableStateOf(false) }
-    
+    var isSavingClinic by remember { mutableStateOf(false) }
+
     val darkModeEnabled by themeViewModel.isDarkMode.collectAsState()
-    val smsEnabled by settingsViewModel.smsEnabled.collectAsState()
     val emailEnabled by settingsViewModel.emailEnabled.collectAsState()
     val clinicProfile by settingsViewModel.clinicProfile.collectAsState()
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
 
     LaunchedEffect(Unit) {
         settingsViewModel.updateResult.collectLatest { resource ->
             when (resource) {
+                is Resource.Loading -> isSavingClinic = true
                 is Resource.Success -> {
+                    isSavingClinic = false
                     Toast.makeText(context, "Clinic profile updated successfully", Toast.LENGTH_SHORT).show()
                     showEditClinicDialog = false
                 }
                 is Resource.Error -> {
+                    isSavingClinic = false
                     Toast.makeText(context, resource.message ?: "Update failed", Toast.LENGTH_SHORT).show()
                 }
-                else -> {}
+                else -> isSavingClinic = false
             }
         }
     }
@@ -69,48 +72,48 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
+                title = {
                     Text(
-                        "Settings", 
-                        fontWeight = FontWeight.Black,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = TextBlack
-                    ) 
+                        "Settings",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineSmall
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = BackgroundLightGray
-                ),
-                modifier = Modifier.padding(top = 8.dp)
+                    containerColor = colorScheme.background
+                )
             )
         },
-        containerColor = BackgroundLightGray
+        containerColor = colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             // 1. Clinic Profile Section
             SettingsSection(
                 title = "Clinic Profile",
                 action = {
-                    IconButton(
-                        onClick = { showEditClinicDialog = true },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .background(LightSkyBlue, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit Clinic Profile",
-                            tint = SkyBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (currentUser?.role == UserRole.ADMIN) {
+                        IconButton(
+                            onClick = { showEditClinicDialog = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(colorScheme.primaryContainer, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit Clinic Profile",
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             ) {
@@ -136,23 +139,43 @@ fun SettingsScreen(
                 SettingsItem(
                     icon = Icons.Rounded.Person,
                     title = "Name",
-                    subtitle = currentUser?.name ?: "Doctor"
+                    subtitle = currentUser?.name?.ifBlank { "Clinic User" } ?: "Clinic User"
                 )
                 SettingsItem(
                     icon = Icons.Rounded.Email,
                     title = "Email Address",
-                    subtitle = currentUser?.email ?: "admin@avenido.com"
+                    subtitle = currentUser?.email?.ifBlank { "Not set" } ?: "Not set"
                 )
                 SettingsItem(
                     icon = Icons.Rounded.Badge,
                     title = "Role / Position",
-                    subtitle = "${currentUser?.role?.name ?: "ADMIN"} (${currentUser?.position?.ifBlank { "Staff" } ?: "Admin"})"
+                    subtitle = buildString {
+                        append(currentUser?.role?.name ?: "STAFF")
+                        val pos = currentUser?.position?.takeIf { it.isNotBlank() }
+                        if (pos != null) append(" • $pos")
+                    }
                 )
             }
 
-            if (currentUser?.role == UserRole.ADMIN && onManageStaff != null) {
-                // Admin Management Section
-                SettingsSection(title = "Administration") {
+            // 3. Clinic Operations & Administration
+            SettingsSection(title = "Clinic Tools") {
+                if (onOpenBilling != null) {
+                    SettingsItem(
+                        icon = Icons.Rounded.Payments,
+                        title = "Billing & Invoices",
+                        subtitle = "Manage patient invoices and payment collections",
+                        onClick = onOpenBilling
+                    )
+                }
+                if (onOpenReports != null) {
+                    SettingsItem(
+                        icon = Icons.Rounded.Assessment,
+                        title = "Clinic Reports",
+                        subtitle = "View revenue, collection rates, and top treatments",
+                        onClick = onOpenReports
+                    )
+                }
+                if (currentUser?.role == UserRole.ADMIN && onManageStaff != null) {
                     SettingsItem(
                         icon = Icons.Rounded.Group,
                         title = "Staff Account Management",
@@ -162,7 +185,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Appearance Section
+            // 4. Appearance Section
             SettingsSection(title = "Appearance") {
                 Row(
                     modifier = Modifier
@@ -175,98 +198,90 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .background(LightSkyBlue, RoundedCornerShape(12.dp)),
+                                .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DarkMode,
                                 contentDescription = null,
-                                tint = SkyBlue,
+                                tint = colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text(text = "Dark Mode", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = TextBlack)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = "Dark Mode",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = colorScheme.onSurface
+                        )
                     }
                     Switch(
                         checked = darkModeEnabled,
-                        onCheckedChange = { themeViewModel.toggleDarkMode(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = SkyBlue
-                        )
+                        onCheckedChange = { themeViewModel.toggleDarkMode(it) }
                     )
                 }
                 SettingsItem(
                     icon = Icons.Rounded.Info,
                     title = "App Version",
-                    subtitle = "1.2 (Build 3)"
+                    subtitle = "${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
                 )
             }
 
-            // 4. Communication Section
+            // 5. Communication Section
             SettingsSection(title = "Communication") {
                 CommunicationToggle(
-                    title = "SMS Notifications",
-                    icon = Icons.Rounded.Sms,
-                    checked = smsEnabled,
-                    onCheckedChange = { settingsViewModel.toggleSmsNotifications(it) }
-                )
-                CommunicationToggle(
                     title = "Email Notifications",
+                    subtitle = "Welcome & payment receipt emails",
                     icon = Icons.Rounded.Mail,
                     checked = emailEnabled,
                     onCheckedChange = { settingsViewModel.toggleEmailNotifications(it) }
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
             // Sign Out Button
-            Button(
+            OutlinedButton(
                 onClick = { showLogoutDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color.Black
+                    .height(54.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colorScheme.surface,
+                    contentColor = colorScheme.error
                 ),
-                shape = RoundedCornerShape(20.dp),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp)
+                shape = RoundedCornerShape(18.dp)
             ) {
-                Icon(imageVector = Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = Color.Black)
+                Icon(imageVector = Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(text = "Sign Out", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
 
-            Spacer(modifier = Modifier.height(48.dp))
+            Spacer(modifier = Modifier.height(32.dp))
         }
     }
 
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
-            title = { Text("Sign Out", fontWeight = FontWeight.Bold, color = TextBlack) },
-            text = { Text("Are you sure you want to sign out?", color = TextGray) },
+            title = { Text("Sign Out", fontWeight = FontWeight.Bold) },
+            text = { Text("Are you sure you want to sign out of your account?") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showLogoutDialog = false
                         onSignOut()
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.Black)
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.error)
                 ) {
                     Text("Sign Out", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("Cancel", color = TextGray)
+                    Text("Cancel")
                 }
             },
-            containerColor = Color.White,
-            shape = RoundedCornerShape(28.dp)
+            shape = RoundedCornerShape(24.dp)
         )
     }
 
@@ -274,53 +289,41 @@ fun SettingsScreen(
         var clinicName by remember { mutableStateOf(clinicProfile.name) }
         var address by remember { mutableStateOf(clinicProfile.address) }
         var contactNumber by remember { mutableStateOf(clinicProfile.contactNumber) }
-        val isLoading = settingsViewModel.updateResult.collectAsState(initial = null).value is Resource.Loading
 
         AlertDialog(
-            onDismissRequest = { if (!isLoading) showEditClinicDialog = false },
-            title = { Text("Edit Clinic Profile", fontWeight = FontWeight.Black, color = TextBlack) },
+            onDismissRequest = { if (!isSavingClinic) showEditClinicDialog = false },
+            title = { Text("Edit Clinic Profile", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.padding(top = 12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(top = 8.dp)
                 ) {
                     OutlinedTextField(
                         value = clinicName,
                         onValueChange = { clinicName = it },
-                        label = { Text("Clinic Name") },
+                        label = { Text("Clinic Name *") },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         singleLine = true,
-                        enabled = !isLoading,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = SkyBlue,
-                            focusedLabelColor = SkyBlue
-                        )
+                        enabled = !isSavingClinic
                     )
                     OutlinedTextField(
                         value = address,
                         onValueChange = { address = it },
-                        label = { Text("Address") },
+                        label = { Text("Address *") },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        enabled = !isLoading,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = SkyBlue,
-                            focusedLabelColor = SkyBlue
-                        )
+                        shape = RoundedCornerShape(14.dp),
+                        enabled = !isSavingClinic
                     )
                     OutlinedTextField(
                         value = contactNumber,
                         onValueChange = { contactNumber = it },
-                        label = { Text("Contact Number") },
+                        label = { Text("Contact Number *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         singleLine = true,
-                        enabled = !isLoading,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = SkyBlue,
-                            focusedLabelColor = SkyBlue
-                        )
+                        enabled = !isSavingClinic
                     )
                 }
             },
@@ -333,15 +336,13 @@ fun SettingsScreen(
                             Toast.makeText(context, "All fields are required", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    enabled = !isLoading,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SkyBlue, contentColor = Color.White),
-                    modifier = Modifier.height(48.dp)
+                    enabled = !isSavingClinic,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    if (isLoading) {
+                    if (isSavingClinic) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.White,
+                            modifier = Modifier.size(18.dp),
+                            color = colorScheme.onPrimary,
                             strokeWidth = 2.dp
                         )
                     } else {
@@ -352,13 +353,12 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showEditClinicDialog = false },
-                    enabled = !isLoading
+                    enabled = !isSavingClinic
                 ) {
-                    Text("Cancel", color = TextGray)
+                    Text("Cancel")
                 }
             },
-            containerColor = Color.White,
-            shape = RoundedCornerShape(28.dp)
+            shape = RoundedCornerShape(24.dp)
         )
     }
 }
@@ -369,30 +369,31 @@ fun SettingsSection(
     action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp, start = 4.dp, end = 4.dp),
+                .padding(bottom = 10.dp, start = 4.dp, end = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = TextBlack,
+                color = colorScheme.onBackground,
                 fontWeight = FontWeight.Bold
             )
             action?.invoke()
         }
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp)
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
             ) {
                 content()
             }
@@ -407,6 +408,7 @@ fun SettingsItem(
     subtitle: String? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         onClick = { onClick?.invoke() },
         color = Color.Transparent,
@@ -415,37 +417,44 @@ fun SettingsItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 14.dp),
+                .padding(vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(LightSkyBlue, RoundedCornerShape(12.dp)),
+                    .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = SkyBlue,
+                    tint = colorScheme.primary,
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(16.dp))
-            Column {
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = title, 
-                    style = MaterialTheme.typography.bodyLarge, 
-                    fontWeight = FontWeight.Bold,
-                    color = TextBlack
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface
                 )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextGray
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
+            }
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -454,41 +463,54 @@ fun SettingsItem(
 @Composable
 fun CommunicationToggle(
     title: String,
+    subtitle: String,
     icon: ImageVector,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(LightSkyBlue, RoundedCornerShape(12.dp)),
+                    .background(colorScheme.primaryContainer, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = SkyBlue,
+                    tint = colorScheme.primary,
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(16.dp))
-            Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = TextBlack)
+            Spacer(modifier = Modifier.width(14.dp))
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = SkyBlue
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
